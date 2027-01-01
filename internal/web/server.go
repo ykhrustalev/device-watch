@@ -1,0 +1,242 @@
+package web
+
+import (
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/ykhrustalev/device-watch/internal/config"
+	"github.com/ykhrustalev/device-watch/internal/store"
+	"github.com/ykhrustalev/device-watch/internal/watcher"
+)
+
+//go:embed static/*
+var staticFiles embed.FS
+
+type Server struct {
+	cfg         *config.Config
+	store       *store.Store
+	watcher     *watcher.Watcher
+	deviceOrder []string
+	mux         *http.ServeMux
+	nowFn       func() time.Time
+}
+
+type DeviceStatusDTO struct {
+	ID              string                  `json:"id"`
+	Name            string                  `json:"name"`
+	Device          string                  `json:"device"`
+	MAC             string                  `json:"mac,omitempty"`
+	LANIP           string                  `json:"lan_ip,omitempty"`
+	TailscaleIP     string                  `json:"tailscale_ip,omitempty"`
+	Online          bool                    `json:"online"`
+	LANOnline       bool                    `json:"lan_online"`
+	TailscaleOnline bool                    `json:"tailscale_online"`
+	Since           *time.Time              `json:"since"`
+	LastSeen        *time.Time              `json:"last_seen"`
+	DurationSec     *int64                  `json:"duration_sec"`
+	TodayOnlineSec  int64                   `json:"today_online_sec"`
+	Timeline24h     []store.TimelineSegment `json:"timeline_24h"`
+	Daily7d         []store.DailyTotal      `json:"daily_7d"`
+	Events          []store.EventRow        `json:"events"`
+}
+
+type StatusResponse struct {
+	UpdatedAt       time.Time         `json:"updated_at"`
+	LastPollAt      *time.Time        `json:"last_poll_at,omitempty"`
+	LastPollError   string            `json:"last_poll_error,omitempty"`
+	PollIntervalSec int               `json:"poll_interval_sec"`
+	Interface       string            `json:"interface,omitempty"`
+	Timezone        string            `json:"timezone"`
+	WindowStart     time.Time         `json:"window_start"`
+	Devices         []DeviceStatusDTO `json:"devices"`
+}
+
+type HistoryResponse struct {
+	DeviceID string             `json:"device_id"`
+	Days     int                `json:"days"`
+	Timezone string             `json:"timezone"`
+	Daily    []store.DailyTotal `json:"daily"`
+	Events   []store.EventRow   `json:"events"`
+}
+
+func NewServer(cfg *config.Config, st *store.Store, w *watcher.Watcher) (*Server, error) {
+	order := make([]string, len(cfg.Devices))
+	for i, d := range cfg.Devices {
+		order[i] = d.ID
+	}
+	s := &Server{
+		cfg:         cfg,
+		store:       st,
+		watcher:     w,
+		deviceOrder: order,
+		mux:         http.NewServeMux(),
+		nowFn:       func() time.Time { return time.Now().UTC() },
+	}
+
+	sub, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		return nil, err
+	}
+	fileServer := http.FileServer(http.FS(sub))
+
+	s.mux.HandleFunc("/healthz", s.handleHealth)
+	s.mux.HandleFunc("/api/status", s.handleStatus)
+	s.mux.HandleFunc("/api/history", s.handleHistory)
+	s.mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		fileServer.ServeHTTP(w, r)
+	}))
+
+	return s, nil
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	s.mux.ServeHTTP(w, r)
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write([]byte("ok\n"))
+}
+
+func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
+	now := s.nowFn()
+	rows, err := s.store.ListDevices(s.deviceOrder)
+	if err != nil {
+		http.Error(w, "db error", http.StatusInternalServerError)
+		return
+	}
+
+	winStart := now.Add(-24 * time.Hour)
+	nowLocal := now.In(s.cfg.Location)
+	sevenDaysAgo := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, s.cfg.Location).AddDate(0, 0, -6).UTC()
+	fetchSince := sevenDaysAgo
+	if winStart.Before(fetchSince) {
+		fetchSince = winStart
+	}
+
+	dtos := make([]DeviceStatusDTO, 0, len(rows))
+	for _, row := range rows {
+		events, err := s.store.EventsSince(row.ID, fetchSince)
+		if err != nil {
+			http.Error(w, "db error", http.StatusInternalServerError)
+			return
+		}
+		recent, err := s.store.RecentEvents(row.ID, 20)
+		if err != nil {
+			http.Error(w, "db error", http.StatusInternalServerError)
+			return
+		}
+
+		timeline := store.BuildSegments(events, row.Online, winStart, now)
+		daily7 := store.ComputeDailyTotals(events, row.Online, now, s.cfg.Location, 7)
+		var todaySec int64
+		if len(daily7) > 0 {
+			todaySec = daily7[len(daily7)-1].OnlineSec
+		}
+
+		var durSec *int64
+		if row.StateSince != nil {
+			sec := int64(now.Sub(*row.StateSince).Seconds())
+			if sec < 0 {
+				sec = 0
+			}
+			durSec = &sec
+		}
+
+		dtos = append(dtos, DeviceStatusDTO{
+			ID:              row.ID,
+			Name:            row.Name,
+			Device:          row.Device,
+			MAC:             row.MAC,
+			LANIP:           row.LastIP,
+			TailscaleIP:     row.TailscaleIP,
+			Online:          row.Online,
+			LANOnline:       row.LANOnline,
+			TailscaleOnline: row.TailscaleOnline,
+			Since:           row.StateSince,
+			LastSeen:        row.LastSeen,
+			DurationSec:     durSec,
+			TodayOnlineSec:  todaySec,
+			Timeline24h:     timeline,
+			Daily7d:         daily7,
+			Events:          recent,
+		})
+	}
+
+	resp := StatusResponse{
+		UpdatedAt:       now,
+		PollIntervalSec: s.cfg.PollIntervalSec,
+		Interface:       s.cfg.Interface,
+		Timezone:        s.cfg.Timezone,
+		WindowStart:     winStart,
+		Devices:         dtos,
+	}
+	if s.watcher != nil {
+		lastAt, lastErr := s.watcher.LastPollInfo()
+		if !lastAt.IsZero() {
+			resp.LastPollAt = &lastAt
+		}
+		resp.LastPollError = lastErr
+	}
+
+	writeJSON(w, resp)
+}
+
+func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
+	devID := r.URL.Query().Get("device")
+	if devID == "" {
+		http.Error(w, "missing device query param", http.StatusBadRequest)
+		return
+	}
+	days := 30
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n >= 1 && n <= 365 {
+			days = n
+		}
+	}
+
+	row, err := s.store.GetDevice(devID)
+	if err != nil {
+		http.Error(w, "device not found", http.StatusNotFound)
+		return
+	}
+
+	now := s.nowFn()
+	nowLocal := now.In(s.cfg.Location)
+	since := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, s.cfg.Location).AddDate(0, 0, -(days - 1)).UTC()
+
+	events, err := s.store.EventsSince(row.ID, since)
+	if err != nil {
+		http.Error(w, "db error", http.StatusInternalServerError)
+		return
+	}
+	daily := store.ComputeDailyTotals(events, row.Online, now, s.cfg.Location, days)
+
+	// Return newest-first events for the requested window.
+	recent := make([]store.EventRow, 0, len(events))
+	for i := len(events) - 1; i >= 0; i-- {
+		if !events[i].TS.Before(since) {
+			recent = append(recent, events[i])
+		}
+	}
+
+	writeJSON(w, HistoryResponse{
+		DeviceID: row.ID,
+		Days:     days,
+		Timezone: s.cfg.Timezone,
+		Daily:    daily,
+		Events:   recent,
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(v)
+}

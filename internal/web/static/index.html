@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Devices · device-watch</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #111318;
+      --card: #181c24;
+      --card-border: #262c38;
+      --muted: #8b94a6;
+      --text: #e6ebf5;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.14);
+      --green-border: rgba(34, 197, 94, 0.35);
+      --blue: #60a5fa;
+      --blue-bg: rgba(96, 165, 250, 0.14);
+      --blue-border: rgba(96, 165, 250, 0.32);
+      --off: #64748b;
+      --off-bg: rgba(100, 116, 139, 0.14);
+      --off-border: rgba(100, 116, 139, 0.30);
+      --bar-off: #222733;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      padding: 1.25rem 1rem 2rem;
+    }
+    .wrap { max-width: 880px; margin: 0 auto; }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem 1rem;
+      margin-bottom: 1.25rem;
+      padding-bottom: 0.75rem;
+      border-bottom: 1px solid var(--card-border);
+    }
+    h1 { font-size: 1.35rem; font-weight: 600; letter-spacing: -0.01em; }
+    .meta {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      color: var(--muted);
+      font-size: 0.85rem;
+    }
+    button.refresh {
+      background: var(--card);
+      color: var(--text);
+      border: 1px solid var(--card-border);
+      border-radius: 6px;
+      padding: 0.3rem 0.65rem;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    button.refresh:hover { border-color: #3d4659; background: #202530; }
+    .grid {
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 1rem;
+    }
+    @media (min-width: 720px) {
+      .grid { grid-template-columns: 1fr 1fr; }
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 1.15rem 1.2rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+    .card.online { border-color: var(--green-border); }
+    .top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+    }
+    .name { font-size: 1.2rem; font-weight: 600; }
+    .sub { color: var(--muted); font-size: 0.8rem; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .badges { display: flex; flex-direction: column; align-items: flex-end; gap: 0.3rem; }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.45rem;
+      padding: 0.26rem 0.7rem;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      text-transform: uppercase;
+    }
+    .badge.online { color: #4ade80; background: var(--green-bg); border: 1px solid var(--green-border); }
+    .badge.offline { color: #94a3b8; background: var(--off-bg); border: 1px solid var(--off-border); }
+    .pills { display: flex; gap: 0.3rem; }
+    .pill {
+      font-size: 0.68rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      text-transform: uppercase;
+      color: var(--blue);
+      background: var(--blue-bg);
+      border: 1px solid var(--blue-border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+    .badge.online .dot {
+      box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.7);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0.65); }
+      70% { box-shadow: 0 0 0 7px rgba(74, 222, 128, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(74, 222, 128, 0); }
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 0.6rem;
+    }
+    .stat {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      border-radius: 8px;
+      padding: 0.55rem 0.7rem;
+    }
+    .stat .k { color: var(--muted); font-size: 0.72rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .stat .v { font-size: 0.98rem; font-weight: 600; margin-top: 0.15rem; }
+    .stat .s { color: var(--muted); font-size: 0.75rem; margin-top: 0.05rem; }
+    .tl-wrap .k {
+      display: flex;
+      justify-content: space-between;
+      color: var(--muted);
+      font-size: 0.74rem;
+      margin-bottom: 0.35rem;
+    }
+    .tl {
+      display: flex;
+      height: 12px;
+      border-radius: 6px;
+      overflow: hidden;
+      background: var(--bar-off);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+    .tl span { display: block; height: 100%; }
+    .tl span.on { background: var(--green); }
+    .tl span.off { background: var(--bar-off); }
+    .daily {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      gap: 0.35rem;
+      align-items: end;
+      padding-top: 0.2rem;
+    }
+    .day-col { display: flex; flex-direction: column; align-items: center; gap: 0.25rem; }
+    .day-bar-bg {
+      width: 100%;
+      height: 44px;
+      background: var(--bar-off);
+      border-radius: 4px;
+      display: flex;
+      align-items: flex-end;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .day-bar-fill { width: 100%; background: var(--green); min-height: 0; border-radius: 3px 3px 0 0; }
+    .day-lbl { font-size: 0.68rem; color: var(--muted); }
+    .day-val { font-size: 0.68rem; color: var(--text); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .ips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem 0.9rem;
+      color: var(--muted);
+      font-size: 0.78rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .ips b { color: var(--text); font-weight: 500; }
+    details {
+      border-top: 1px solid var(--card-border);
+      padding-top: 0.65rem;
+    }
+    summary { color: var(--muted); font-size: 0.8rem; cursor: pointer; user-select: none; }
+    .events {
+      list-style: none;
+      margin-top: 0.55rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.32rem;
+      font-size: 0.78rem;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    .events li { display: flex; justify-content: space-between; gap: 0.5rem; color: var(--muted); }
+    .events .st-on { color: #4ade80; }
+    .events .st-off { color: #94a3b8; }
+    .err {
+      background: rgba(239, 68, 68, 0.14);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      padding: 0.75rem 1rem;
+      border-radius: 8px;
+      margin-bottom: 1rem;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Devices</h1>
+      <div class="meta">
+        <span id="updated">Loading…</span>
+        <button class="refresh" id="refreshBtn" type="button">Refresh</button>
+      </div>
+    </header>
+    <div id="err" class="err"></div>
+    <div id="grid" class="grid"></div>
+  </div>
+  <script>
+    const REFRESH_MS = 30000;
+    let lastUpdated = null;
+    let nextRefreshAt = Date.now() + REFRESH_MS;
+
+    function fmtDur(sec) {
+      if (sec == null || sec < 0) return "—";
+      const h = Math.floor(sec / 3600);
+      const m = Math.floor((sec % 3600) / 60);
+      if (h > 0) return h + "h " + m + "m";
+      if (m > 0) return m + "m";
+      return Math.floor(sec) + "s";
+    }
+
+    function fmtShortHours(sec) {
+      if (!sec || sec < 60) return "0m";
+      const h = sec / 3600;
+      if (h >= 1) return h.toFixed(h >= 10 ? 0 : 1) + "h";
+      return Math.round(sec / 60) + "m";
+    }
+
+    function fmtTime(iso, tz) {
+      if (!iso) return "—";
+      return new Date(iso).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: tz });
+    }
+
+    function fmtDateTime(iso, tz) {
+      if (!iso) return "—";
+      return new Date(iso).toLocaleString([], {
+        month: "short", day: "numeric",
+        hour: "2-digit", minute: "2-digit",
+        timeZone: tz,
+      });
+    }
+
+    function fmtWeekday(ymd) {
+      const [y, m, d] = ymd.split("-").map(Number);
+      const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
+      return dt.toLocaleDateString([], { weekday: "short", timeZone: "UTC" });
+    }
+
+    function esc(s) {
+      return String(s ?? "").replace(/[&<>"']/g, c => ({
+        "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+      }[c]));
+    }
+
+    function render(data) {
+      const tz = data.timezone || undefined;
+      const winStart = new Date(data.window_start).getTime();
+      const winEnd = new Date(data.updated_at).getTime();
+      const winSpan = Math.max(1, winEnd - winStart);
+
+      const errEl = document.getElementById("err");
+      if (data.last_poll_error) {
+        errEl.textContent = "Probe warning: " + data.last_poll_error;
+        errEl.style.display = "block";
+      } else {
+        errEl.style.display = "none";
+      }
+
+      const grid = document.getElementById("grid");
+      grid.innerHTML = (data.devices || []).map(dev => {
+        const cls = dev.online ? "online" : "offline";
+        const stateWord = dev.online ? "Online" : "Offline";
+        const sinceText = dev.since ? ("since " + fmtDateTime(dev.since, tz)) : "waiting for poll";
+
+        const pills = [];
+        if (dev.lan_online) pills.push('<span class="pill">LAN</span>');
+        if (dev.tailscale_online) pills.push('<span class="pill">TS</span>');
+
+        const segs = (dev.timeline_24h || []).map(seg => {
+          const s = new Date(seg.start).getTime();
+          const e = new Date(seg.end).getTime();
+          const pct = Math.max(0, ((e - s) / winSpan) * 100);
+          const tip = (seg.online ? "Online" : "Offline") + ": " +
+            fmtDateTime(seg.start, tz) + " – " + fmtTime(seg.end, tz);
+          return `<span class="${seg.online ? "on" : "off"}" style="width:${pct.toFixed(3)}%" title="${esc(tip)}"></span>`;
+        }).join("");
+
+        const daily = dev.daily_7d || [];
+        const maxSec = Math.max(3600, ...daily.map(d => d.online_sec || 0));
+        const dailyHtml = daily.map(d => {
+          const pct = Math.min(100, Math.round(((d.online_sec || 0) / maxSec) * 100));
+          return `
+            <div class="day-col" title="${esc(d.date)}: ${fmtDur(d.online_sec)}">
+              <div class="day-val">${fmtShortHours(d.online_sec)}</div>
+              <div class="day-bar-bg"><div class="day-bar-fill" style="height:${pct}%"></div></div>
+              <div class="day-lbl">${esc(fmtWeekday(d.date))}</div>
+            </div>
+          `;
+        }).join("");
+
+        const evHtml = (dev.events || []).map(ev => {
+          const src = ev.source && ev.source !== "none" ? ` (${ev.source})` : "";
+          const ip = ev.ip ? ` · ${ev.ip}` : "";
+          return `<li><span class="${ev.state === "online" ? "st-on" : "st-off"}">${esc(ev.state + src)}</span><span>${esc(fmtDateTime(ev.ts, tz) + ip)}</span></li>`;
+        }).join("") || "<li><span>No transitions recorded yet</span></li>";
+
+        return `
+          <section class="card ${cls}">
+            <div class="top">
+              <div>
+                <div class="name">${esc(dev.name)}</div>
+                <div class="sub">${esc(dev.device || dev.id)}</div>
+              </div>
+              <div class="badges">
+                <span class="badge ${cls}"><span class="dot"></span>${stateWord}</span>
+                ${pills.length ? `<div class="pills">${pills.join("")}</div>` : ""}
+              </div>
+            </div>
+            <div class="stats">
+              <div class="stat">
+                <div class="k">Current state</div>
+                <div class="v">${fmtDur(dev.duration_sec)}</div>
+                <div class="s">${esc(sinceText)}</div>
+              </div>
+              <div class="stat">
+                <div class="k">Online today</div>
+                <div class="v">${fmtDur(dev.today_online_sec)}</div>
+                <div class="s">${esc(data.timezone)}</div>
+              </div>
+            </div>
+            <div class="tl-wrap">
+              <div class="k"><span>Last 24h</span><span>${esc(fmtTime(data.window_start, tz))} → now</span></div>
+              <div class="tl">${segs}</div>
+            </div>
+            <div class="tl-wrap">
+              <div class="k"><span>Last 7 days</span><span>daily online time</span></div>
+              <div class="daily">${dailyHtml}</div>
+            </div>
+            <div class="ips">
+              <span>LAN <b>${esc(dev.lan_ip || "—")}</b></span>
+              ${dev.mac ? `<span>MAC <b>${esc(dev.mac)}</b></span>` : ""}
+              ${dev.tailscale_ip ? `<span>TS <b>${esc(dev.tailscale_ip)}</b></span>` : ""}
+            </div>
+            <details>
+              <summary>History (${(dev.events || []).length})</summary>
+              <ul class="events">${evHtml}</ul>
+            </details>
+          </section>
+        `;
+      }).join("");
+    }
+
+    function updateTicker() {
+      const el = document.getElementById("updated");
+      if (!lastUpdated) return;
+      const age = Math.max(0, Math.round((Date.now() - lastUpdated) / 1000));
+      const left = Math.max(0, Math.ceil((nextRefreshAt - Date.now()) / 1000));
+      el.textContent = "Updated " + age + "s ago · next in " + left + "s";
+    }
+
+    async function load() {
+      const errEl = document.getElementById("err");
+      try {
+        const res = await fetch("/api/status", { cache: "no-store" });
+        if (!res.ok) throw new Error("HTTP " + res.status);
+        const data = await res.json();
+        lastUpdated = new Date(data.last_poll_at || data.updated_at).getTime();
+        nextRefreshAt = Date.now() + REFRESH_MS;
+        render(data);
+        updateTicker();
+      } catch (e) {
+        errEl.textContent = "Failed to load /api/status: " + e.message;
+        errEl.style.display = "block";
+      }
+    }
+
+    document.getElementById("refreshBtn").addEventListener("click", load);
+    load();
+    setInterval(load, REFRESH_MS);
+    setInterval(updateTicker, 1000);
+  </script>
+</body>
+</html>
