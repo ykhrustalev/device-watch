@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"io/fs"
 	"net/http"
+	"sort"
 	"strconv"
 	"time"
 
@@ -193,6 +194,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		})
 	}
 
+	sortDeviceStatuses(dtos)
+
 	resp := StatusResponse{
 		UpdatedAt:       now,
 		PollIntervalSec: s.cfg.PollIntervalSec,
@@ -257,6 +260,39 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 		Daily:    daily,
 		Events:   recent,
 	})
+}
+
+func sortDeviceStatuses(dtos []DeviceStatusDTO) {
+	sort.SliceStable(dtos, func(i, j int) bool {
+		a, b := dtos[i], dtos[j]
+		if a.Online != b.Online {
+			return a.Online
+		}
+		if cmp := compareTimeDesc(a.LastSeen, b.LastSeen); cmp != 0 {
+			return cmp < 0
+		}
+		if cmp := compareTimeDesc(a.Since, b.Since); cmp != 0 {
+			return cmp < 0
+		}
+		return false
+	})
+}
+
+func compareTimeDesc(a, b *time.Time) int {
+	switch {
+	case a == nil && b == nil:
+		return 0
+	case a == nil:
+		return 1
+	case b == nil:
+		return -1
+	case a.After(*b):
+		return -1
+	case b.After(*a):
+		return 1
+	default:
+		return 0
+	}
 }
 
 func writeJSON(w http.ResponseWriter, v any) {

@@ -213,3 +213,123 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 		t.Fatalf("favicon.svg HTTP %d", rrSVG.Code)
 	}
 }
+
+func TestStatusSorting(t *testing.T) {
+	cfg := &config.Config{
+		Timezone:        "America/New_York",
+		PollIntervalSec: 30,
+		Devices: []config.DeviceConfig{
+			{ID: "never-a", Name: "Never A", MAC: "aa:00:00:00:00:01"},
+			{ID: "off-old", Name: "Off Old", MAC: "aa:00:00:00:00:02"},
+			{ID: "on-old", Name: "On Old", MAC: "aa:00:00:00:00:03"},
+			{ID: "on-debounce", Name: "On Debounce", MAC: "aa:00:00:00:00:04"},
+			{ID: "off-recent", Name: "Off Recent", MAC: "aa:00:00:00:00:05"},
+			{ID: "on-new", Name: "On New", MAC: "aa:00:00:00:00:06"},
+			{ID: "on-tie-1", Name: "On Tie 1", MAC: "aa:00:00:00:00:07"},
+			{ID: "on-tie-2", Name: "On Tie 2", MAC: "aa:00:00:00:00:08"},
+			{ID: "never-b", Name: "Never B", MAC: "aa:00:00:00:00:09"},
+			{ID: "never-newer-since", Name: "Never Newer", MAC: "aa:00:00:00:00:0a"},
+		},
+	}
+	if err := cfg.ApplyDefaultsAndValidate(); err != nil {
+		t.Fatal(err)
+	}
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+
+	now := time.Date(2027, 1, 1, 18, 0, 0, 0, time.UTC)
+	if err := st.SyncConfigDevices(cfg.Devices, now); err != nil {
+		t.Fatal(err)
+	}
+
+	ptr := func(t time.Time) *time.Time { return &t }
+	setState := func(id string, online bool, since, lastSeen *time.Time) {
+		t.Helper()
+		row, err := st.GetDevice(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row.Online = online
+		row.LANOnline = online
+		row.StateSince = since
+		row.LastSeen = lastSeen
+		row.UpdatedAt = now
+		if err := st.UpdateDeviceState(*row, false, "lan"); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	tPoll := now
+	tPrevPoll := now.Add(-30 * time.Second)
+	tSinceNew := now.Add(-5 * time.Minute)
+	tSinceMid := now.Add(-15 * time.Minute)
+	tSinceOld := now.Add(-1 * time.Hour)
+	tOffRecent := now.Add(-20 * time.Minute)
+	tOffOld := now.Add(-3 * time.Hour)
+
+	// Online devices:
+	// - on-new: LastSeen=tPoll, Since=tSinceNew (newest Since -> #1)
+	// - on-tie-1 & on-tie-2: LastSeen=tPoll, Since=tSinceMid (config order -> #2, #3)
+	// - on-old: LastSeen=tPoll, Since=tSinceOld (#4)
+	// - on-debounce: LastSeen=tPrevPoll, Since=tSinceNew (older LastSeen -> #5)
+	setState("on-new", true, ptr(tSinceNew), ptr(tPoll))
+	setState("on-tie-1", true, ptr(tSinceMid), ptr(tPoll))
+	setState("on-tie-2", true, ptr(tSinceMid), ptr(tPoll))
+	setState("on-old", true, ptr(tSinceOld), ptr(tPoll))
+	setState("on-debounce", true, ptr(tSinceNew), ptr(tPrevPoll))
+
+	// Offline devices:
+	// - off-recent: LastSeen=tOffRecent (#6)
+	// - off-old: LastSeen=tOffOld (#7)
+	// - never-newer-since: LastSeen=nil, Since=tSinceNew (#8)
+	// - never-a & never-b: LastSeen=nil, Since=tSinceOld (config order -> #9, #10)
+	setState("off-recent", false, ptr(tOffRecent), ptr(tOffRecent))
+	setState("off-old", false, ptr(tOffOld), ptr(tOffOld))
+	setState("never-newer-since", false, ptr(tSinceNew), nil)
+	setState("never-a", false, ptr(tSinceOld), nil)
+	setState("never-b", false, ptr(tSinceOld), nil)
+
+	srv, err := NewServer(cfg, st, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.nowFn = func() time.Time { return now }
+
+	rr := httptest.NewRecorder()
+	srv.ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/api/status", nil))
+	if rr.Code != http.StatusOK {
+		t.Fatalf("status HTTP %d", rr.Code)
+	}
+	var resp StatusResponse
+	if err := json.Unmarshal(rr.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+
+	want := []string{
+		"on-new",
+		"on-tie-1",
+		"on-tie-2",
+		"on-old",
+		"on-debounce",
+		"off-recent",
+		"off-old",
+		"never-newer-since",
+		"never-a",
+		"never-b",
+	}
+	if len(resp.Devices) != len(want) {
+		t.Fatalf("want %d devices, got %d", len(want), len(resp.Devices))
+	}
+	for i, id := range want {
+		if resp.Devices[i].ID != id {
+			got := make([]string, len(resp.Devices))
+			for j, d := range resp.Devices {
+				got[j] = d.ID
+			}
+			t.Fatalf("unexpected order at index %d:\nwant: %v\ngot:  %v", i, want, got)
+		}
+	}
+}
