@@ -88,7 +88,15 @@ func NewServer(cfg *config.Config, st *store.Store, w *watcher.Watcher) (*Server
 	s.mux.HandleFunc("/api/status", s.handleStatus)
 	s.mux.HandleFunc("/api/history", s.handleHistory)
 	s.mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		switch r.URL.Path {
+		case "/manifest.webmanifest":
+			w.Header().Set("Content-Type", "application/manifest+json; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-cache")
+		case "/apple-touch-icon.png", "/icon-192.png", "/icon-512.png", "/favicon.svg":
+			w.Header().Set("Cache-Control", "no-cache")
+		default:
+			w.Header().Set("Cache-Control", "no-store")
+		}
 		fileServer.ServeHTTP(w, r)
 	}))
 

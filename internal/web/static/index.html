@@ -3,11 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Devices">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#111318">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg">
   <title>Devices · device-watch</title>
   <style>
     :root {
       color-scheme: dark;
-      --bg: #101319;
+      --bg: #111318;
       --surface: #171c25;
       --surface-2: #1d2330;
       --border: #262e3d;
@@ -40,7 +48,51 @@
     .wrap {
       max-width: 720px;
       margin: 0 auto;
-      padding: max(1rem, env(safe-area-inset-top)) 0.85rem calc(1.75rem + env(safe-area-inset-bottom));
+      padding: calc(0.9rem + env(safe-area-inset-top)) max(0.85rem, env(safe-area-inset-right)) calc(1.75rem + env(safe-area-inset-bottom)) max(0.85rem, env(safe-area-inset-left));
+    }
+
+    /* Pull-to-refresh indicator */
+    .ptr {
+      height: 0;
+      opacity: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.45rem;
+      color: var(--muted);
+      font-size: 0.8rem;
+      font-weight: 500;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    .ptr.animate {
+      transition: height 0.22s ease, opacity 0.2s ease;
+    }
+    .ptr-arrow {
+      display: inline-block;
+      font-size: 0.95rem;
+      line-height: 1;
+      transition: transform 0.16s ease;
+    }
+    .ptr.ready .ptr-arrow {
+      transform: rotate(180deg);
+      color: var(--green-bright);
+    }
+    .ptr.ready .ptr-text { color: var(--text-2); }
+    .ptr-spin {
+      display: none;
+      width: 14px;
+      height: 14px;
+      border: 2px solid var(--border);
+      border-top-color: var(--green-bright);
+      border-radius: 50%;
+      animation: ptr-rot 0.7s linear infinite;
+    }
+    .ptr.loading .ptr-arrow { display: none; }
+    .ptr.loading .ptr-spin { display: inline-block; }
+    @keyframes ptr-rot {
+      to { transform: rotate(360deg); }
     }
 
     /* Header */
@@ -263,7 +315,7 @@
     .sheet {
       width: 100%;
       max-width: 580px;
-      max-height: 92dvh;
+      max-height: calc(100dvh - env(safe-area-inset-top) - 0.75rem);
       background: var(--surface);
       border: 1px solid var(--border);
       border-bottom: 0;
@@ -532,6 +584,11 @@
 </head>
 <body>
   <div class="wrap">
+    <div id="ptr" class="ptr" aria-live="polite">
+      <span class="ptr-arrow" aria-hidden="true">↓</span>
+      <span class="ptr-spin" aria-hidden="true"></span>
+      <span id="ptrText" class="ptr-text">Pull to refresh</span>
+    </div>
     <header>
       <div class="hdr-top">
         <div class="hdr-title">
@@ -582,6 +639,8 @@
     let selectedDeviceId = null;
     let historyCache = {}; // deviceId -> { events, daily, loading, error }
     let historyReqSeq = 0;
+    let lastLoadStartedAt = 0;
+    let inFlightLoad = null;
 
     function esc(s) {
       return String(s ?? "").replace(/[&<>"']/g, c => ({
@@ -956,25 +1015,152 @@
     }
 
     async function load() {
+      if (inFlightLoad) return inFlightLoad;
+      lastLoadStartedAt = Date.now();
       const errEl = document.getElementById("err");
-      try {
-        const res = await fetch("/api/status", { cache: "no-store" });
-        if (!res.ok) throw new Error("HTTP " + res.status);
-        const data = await res.json();
-        latestStatus = data;
-        lastUpdated = new Date(data.last_poll_at || data.updated_at).getTime();
-        nextRefreshAt = Date.now() + REFRESH_MS;
-        renderTable(data);
-        if (selectedDeviceId) {
-          renderDetail();
-          fetchHistory(selectedDeviceId);
+      inFlightLoad = (async () => {
+        try {
+          const res = await fetch("/api/status", { cache: "no-store" });
+          if (!res.ok) throw new Error("HTTP " + res.status);
+          const data = await res.json();
+          latestStatus = data;
+          lastUpdated = new Date(data.last_poll_at || data.updated_at).getTime();
+          nextRefreshAt = Date.now() + REFRESH_MS;
+          renderTable(data);
+          if (selectedDeviceId) {
+            renderDetail();
+            fetchHistory(selectedDeviceId);
+          }
+          updateTicker();
+        } catch (e) {
+          errEl.textContent = "Failed to load /api/status: " + e.message;
+          errEl.style.display = "block";
+        } finally {
+          inFlightLoad = null;
         }
-        updateTicker();
-      } catch (e) {
-        errEl.textContent = "Failed to load /api/status: " + e.message;
-        errEl.style.display = "block";
-      }
+      })();
+      return inFlightLoad;
     }
+
+    // Native-feeling pull-down-to-refresh (works in Safari and iOS standalone web app)
+    (function setupPullToRefresh() {
+      const PULL_THRESHOLD = 64;
+      const MAX_PULL = 108;
+      const ptrEl = document.getElementById("ptr");
+      const ptrText = document.getElementById("ptrText");
+
+      let tracking = false;
+      let pullActive = false;
+      let refreshing = false;
+      let startX = 0;
+      let startY = 0;
+      let pullDist = 0;
+
+      function setPtr(height, opacity, state, text, animate) {
+        ptrEl.classList.toggle("animate", Boolean(animate));
+        ptrEl.classList.toggle("ready", state === "ready");
+        ptrEl.classList.toggle("loading", state === "loading");
+        ptrEl.style.height = height + "px";
+        ptrEl.style.opacity = String(opacity);
+        if (text != null) ptrText.textContent = text;
+      }
+
+      document.addEventListener("touchstart", e => {
+        if (refreshing || selectedDeviceId || e.touches.length !== 1) {
+          tracking = false;
+          return;
+        }
+        if (window.scrollY <= 0) {
+          tracking = true;
+          pullActive = false;
+          pullDist = 0;
+          startX = e.touches[0].clientX;
+          startY = e.touches[0].clientY;
+        } else {
+          tracking = false;
+        }
+      }, { passive: true });
+
+      document.addEventListener("touchmove", e => {
+        if (!tracking || refreshing || selectedDeviceId || e.touches.length !== 1) return;
+        const dx = e.touches[0].clientX - startX;
+        const dy = e.touches[0].clientY - startY;
+
+        if (!pullActive) {
+          if (window.scrollY > 0 || dy <= 0) {
+            tracking = false;
+            return;
+          }
+          if (Math.abs(dx) > Math.abs(dy)) {
+            tracking = false;
+            return;
+          }
+          if (dy < 6) return;
+          pullActive = true;
+        }
+
+        if (dy > 0) {
+          e.preventDefault();
+          pullDist = Math.min(MAX_PULL, Math.round(dy * 0.55));
+          const ready = pullDist >= PULL_THRESHOLD;
+          const opacity = Math.min(1, pullDist / (PULL_THRESHOLD * 0.85));
+          setPtr(pullDist, opacity, ready ? "ready" : "pull", ready ? "Release to refresh" : "Pull to refresh", false);
+        } else {
+          pullDist = 0;
+          setPtr(0, 0, "idle", "Pull to refresh", false);
+        }
+      }, { passive: false });
+
+      async function finishPull() {
+        if (!tracking) return;
+        const shouldRefresh = pullActive && pullDist >= PULL_THRESHOLD;
+        tracking = false;
+        pullActive = false;
+        pullDist = 0;
+
+        if (!shouldRefresh) {
+          setPtr(0, 0, "idle", "Pull to refresh", true);
+          return;
+        }
+
+        refreshing = true;
+        setPtr(48, 1, "loading", "Refreshing…", true);
+        const started = Date.now();
+        try {
+          await load();
+        } finally {
+          const elapsed = Date.now() - started;
+          const minShow = Math.max(0, 260 - elapsed);
+          setTimeout(() => {
+            setPtr(0, 0, "idle", "Pull to refresh", true);
+            refreshing = false;
+          }, minShow);
+        }
+      }
+
+      document.addEventListener("touchend", finishPull, { passive: true });
+      document.addEventListener("touchcancel", () => {
+        if (!tracking) return;
+        tracking = false;
+        pullActive = false;
+        pullDist = 0;
+        if (!refreshing) setPtr(0, 0, "idle", "Pull to refresh", true);
+      }, { passive: true });
+    })();
+
+    // Refresh immediately when returning to the iPhone Home Screen app or tab
+    function refreshOnResume() {
+      if (Date.now() - lastLoadStartedAt < 1000) return;
+      load();
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible") refreshOnResume();
+    });
+    window.addEventListener("pageshow", e => {
+      if (e.persisted || Date.now() - lastLoadStartedAt >= 1000) {
+        refreshOnResume();
+      }
+    });
 
     document.getElementById("devList").addEventListener("click", e => {
       const row = e.target.closest(".dev-row");

@@ -1,9 +1,12 @@
 package web
 
 import (
+	"bytes"
 	"encoding/json"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,5 +119,87 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 	srv.ServeHTTP(rr3, httptest.NewRequest(http.MethodGet, "/", nil))
 	if rr3.Code != http.StatusOK || rr3.Body.Len() == 0 {
 		t.Fatalf("index HTTP %d len=%d", rr3.Code, rr3.Body.Len())
+	}
+	indexHTML := rr3.Body.String()
+	for _, needle := range []string{
+		`apple-mobile-web-app-capable`,
+		`apple-touch-icon.png`,
+		`manifest.webmanifest`,
+		`favicon.svg`,
+		`viewport-fit=cover`,
+	} {
+		if !strings.Contains(indexHTML, needle) {
+			t.Fatalf("index.html missing %q", needle)
+		}
+	}
+
+	// /manifest.webmanifest
+	rrMan := httptest.NewRecorder()
+	srv.ServeHTTP(rrMan, httptest.NewRequest(http.MethodGet, "/manifest.webmanifest", nil))
+	if rrMan.Code != http.StatusOK {
+		t.Fatalf("manifest HTTP %d", rrMan.Code)
+	}
+	if ct := rrMan.Header().Get("Content-Type"); !strings.Contains(ct, "application/manifest+json") {
+		t.Fatalf("unexpected manifest Content-Type: %q", ct)
+	}
+	var manifest struct {
+		Name            string `json:"name"`
+		ShortName       string `json:"short_name"`
+		StartURL        string `json:"start_url"`
+		Display         string `json:"display"`
+		BackgroundColor string `json:"background_color"`
+		ThemeColor      string `json:"theme_color"`
+		Icons           []struct {
+			Src   string `json:"src"`
+			Sizes string `json:"sizes"`
+			Type  string `json:"type"`
+		} `json:"icons"`
+	}
+	if err := json.Unmarshal(rrMan.Body.Bytes(), &manifest); err != nil {
+		t.Fatalf("unmarshal manifest: %v", err)
+	}
+	if manifest.Display != "standalone" || manifest.ShortName != "Devices" || len(manifest.Icons) < 2 {
+		t.Fatalf("unexpected manifest: %+v", manifest)
+	}
+
+	// PNG icons: valid PNG signature + exact dimensions + opaque corner pixel
+	pngChecks := []struct {
+		path string
+		size int
+	}{
+		{"/apple-touch-icon.png", 180},
+		{"/icon-192.png", 192},
+		{"/icon-512.png", 512},
+	}
+	pngSig := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
+	for _, tc := range pngChecks {
+		rrIcon := httptest.NewRecorder()
+		srv.ServeHTTP(rrIcon, httptest.NewRequest(http.MethodGet, tc.path, nil))
+		if rrIcon.Code != http.StatusOK {
+			t.Fatalf("%s HTTP %d", tc.path, rrIcon.Code)
+		}
+		raw := rrIcon.Body.Bytes()
+		if !bytes.HasPrefix(raw, pngSig) {
+			t.Fatalf("%s missing PNG signature", tc.path)
+		}
+		img, err := png.Decode(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatalf("%s png.Decode: %v", tc.path, err)
+		}
+		b := img.Bounds()
+		if b.Dx() != tc.size || b.Dy() != tc.size {
+			t.Fatalf("%s want %dx%d, got %dx%d", tc.path, tc.size, tc.size, b.Dx(), b.Dy())
+		}
+		_, _, _, a := img.At(0, 0).RGBA()
+		if a != 0xffff {
+			t.Fatalf("%s corner pixel not opaque: alpha=%d", tc.path, a)
+		}
+	}
+
+	// /favicon.svg
+	rrSVG := httptest.NewRecorder()
+	srv.ServeHTTP(rrSVG, httptest.NewRequest(http.MethodGet, "/favicon.svg", nil))
+	if rrSVG.Code != http.StatusOK || !strings.Contains(rrSVG.Body.String(), "<svg") {
+		t.Fatalf("favicon.svg HTTP %d", rrSVG.Code)
 	}
 }
