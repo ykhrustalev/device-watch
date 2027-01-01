@@ -40,6 +40,27 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 	now := time.Date(2027, 1, 1, 16, 0, 0, 0, time.UTC)
 	_ = st.SyncConfigDevices(cfg.Devices, now)
 
+	// Record an earlier online session today for aleksandr (13:30 UTC -> 14:30 UTC) and back online at 15:15 UTC.
+	d, err := st.GetDevice("aleksandr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t1 := time.Date(2027, 1, 1, 13, 30, 0, 0, time.UTC)
+	d.Online, d.LANOnline, d.StateSince, d.LastSeen, d.UpdatedAt = true, true, &t1, &t1, t1
+	if err := st.UpdateDeviceState(*d, true, "lan"); err != nil {
+		t.Fatal(err)
+	}
+	t2 := time.Date(2027, 1, 1, 14, 30, 0, 0, time.UTC)
+	d.Online, d.LANOnline, d.StateSince, d.UpdatedAt = false, false, &t2, t2
+	if err := st.UpdateDeviceState(*d, true, "none"); err != nil {
+		t.Fatal(err)
+	}
+	t3 := time.Date(2027, 1, 1, 15, 15, 0, 0, time.UTC)
+	d.Online, d.LANOnline, d.StateSince, d.LastSeen, d.UpdatedAt = true, true, &t3, &t3, t3
+	if err := st.UpdateDeviceState(*d, true, "lan+tailscale"); err != nil {
+		t.Fatal(err)
+	}
+
 	srv, err := NewServer(cfg, st, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -59,8 +80,28 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 	if len(resp.Devices) != 2 || resp.Devices[0].ID != "aleksandr" || resp.Devices[1].ID != "chromebook" {
 		t.Fatalf("unexpected devices: %+v", resp.Devices)
 	}
-	if resp.Devices[1].TailscaleIP != "" || resp.Devices[1].LANIP != "" || resp.Devices[1].MAC != "aa:bb:cc:dd:ee:01" {
+	if resp.Devices[0].FirstOnlineToday == nil || !resp.Devices[0].FirstOnlineToday.Equal(t1) {
+		t.Fatalf("want aleksandr first_online_today=%v, got %v", t1, resp.Devices[0].FirstOnlineToday)
+	}
+	if resp.Devices[0].Since == nil || !resp.Devices[0].Since.Equal(t3) {
+		t.Fatalf("want aleksandr since=%v, got %v", t3, resp.Devices[0].Since)
+	}
+	if resp.Devices[1].TailscaleIP != "" || resp.Devices[1].LANIP != "" || resp.Devices[1].MAC != "aa:bb:cc:dd:ee:01" || resp.Devices[1].FirstOnlineToday != nil {
 		t.Fatalf("unexpected MAC-only device DTO: %+v", resp.Devices[1])
+	}
+
+	// /api/history?device=aleksandr&days=14
+	rrHist := httptest.NewRecorder()
+	srv.ServeHTTP(rrHist, httptest.NewRequest(http.MethodGet, "/api/history?device=aleksandr&days=14", nil))
+	if rrHist.Code != http.StatusOK {
+		t.Fatalf("history HTTP %d", rrHist.Code)
+	}
+	var histResp HistoryResponse
+	if err := json.Unmarshal(rrHist.Body.Bytes(), &histResp); err != nil {
+		t.Fatalf("unmarshal history: %v", err)
+	}
+	if histResp.DeviceID != "aleksandr" || histResp.Days != 14 || len(histResp.Events) != 3 {
+		t.Fatalf("unexpected history response: %+v", histResp)
 	}
 
 	// /healthz

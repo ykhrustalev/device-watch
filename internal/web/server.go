@@ -26,22 +26,23 @@ type Server struct {
 }
 
 type DeviceStatusDTO struct {
-	ID              string                  `json:"id"`
-	Name            string                  `json:"name"`
-	Device          string                  `json:"device"`
-	MAC             string                  `json:"mac,omitempty"`
-	LANIP           string                  `json:"lan_ip,omitempty"`
-	TailscaleIP     string                  `json:"tailscale_ip,omitempty"`
-	Online          bool                    `json:"online"`
-	LANOnline       bool                    `json:"lan_online"`
-	TailscaleOnline bool                    `json:"tailscale_online"`
-	Since           *time.Time              `json:"since"`
-	LastSeen        *time.Time              `json:"last_seen"`
-	DurationSec     *int64                  `json:"duration_sec"`
-	TodayOnlineSec  int64                   `json:"today_online_sec"`
-	Timeline24h     []store.TimelineSegment `json:"timeline_24h"`
-	Daily7d         []store.DailyTotal      `json:"daily_7d"`
-	Events          []store.EventRow        `json:"events"`
+	ID               string                  `json:"id"`
+	Name             string                  `json:"name"`
+	Device           string                  `json:"device"`
+	MAC              string                  `json:"mac,omitempty"`
+	LANIP            string                  `json:"lan_ip,omitempty"`
+	TailscaleIP      string                  `json:"tailscale_ip,omitempty"`
+	Online           bool                    `json:"online"`
+	LANOnline        bool                    `json:"lan_online"`
+	TailscaleOnline  bool                    `json:"tailscale_online"`
+	Since            *time.Time              `json:"since"`
+	LastSeen         *time.Time              `json:"last_seen"`
+	FirstOnlineToday *time.Time              `json:"first_online_today,omitempty"`
+	DurationSec      *int64                  `json:"duration_sec"`
+	TodayOnlineSec   int64                   `json:"today_online_sec"`
+	Timeline24h      []store.TimelineSegment `json:"timeline_24h"`
+	Daily7d          []store.DailyTotal      `json:"daily_7d"`
+	Events           []store.EventRow        `json:"events"`
 }
 
 type StatusResponse struct {
@@ -114,7 +115,8 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 	winStart := now.Add(-24 * time.Hour)
 	nowLocal := now.In(s.cfg.Location)
-	sevenDaysAgo := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, s.cfg.Location).AddDate(0, 0, -6).UTC()
+	todayStart := time.Date(nowLocal.Year(), nowLocal.Month(), nowLocal.Day(), 0, 0, 0, 0, s.cfg.Location)
+	sevenDaysAgo := todayStart.AddDate(0, 0, -6).UTC()
 	fetchSince := sevenDaysAgo
 	if winStart.Before(fetchSince) {
 		fetchSince = winStart
@@ -135,6 +137,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 
 		timeline := store.BuildSegments(events, row.Online, winStart, now)
 		daily7 := store.ComputeDailyTotals(events, row.Online, now, s.cfg.Location, 7)
+		firstOnlineToday := store.FirstOnlineSince(events, row.Online, todayStart.UTC(), now)
 		var todaySec int64
 		if len(daily7) > 0 {
 			todaySec = daily7[len(daily7)-1].OnlineSec
@@ -150,22 +153,23 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}
 
 		dtos = append(dtos, DeviceStatusDTO{
-			ID:              row.ID,
-			Name:            row.Name,
-			Device:          row.Device,
-			MAC:             row.MAC,
-			LANIP:           row.LastIP,
-			TailscaleIP:     row.TailscaleIP,
-			Online:          row.Online,
-			LANOnline:       row.LANOnline,
-			TailscaleOnline: row.TailscaleOnline,
-			Since:           row.StateSince,
-			LastSeen:        row.LastSeen,
-			DurationSec:     durSec,
-			TodayOnlineSec:  todaySec,
-			Timeline24h:     timeline,
-			Daily7d:         daily7,
-			Events:          recent,
+			ID:               row.ID,
+			Name:             row.Name,
+			Device:           row.Device,
+			MAC:              row.MAC,
+			LANIP:            row.LastIP,
+			TailscaleIP:      row.TailscaleIP,
+			Online:           row.Online,
+			LANOnline:        row.LANOnline,
+			TailscaleOnline:  row.TailscaleOnline,
+			Since:            row.StateSince,
+			LastSeen:         row.LastSeen,
+			FirstOnlineToday: firstOnlineToday,
+			DurationSec:      durSec,
+			TodayOnlineSec:   todaySec,
+			Timeline24h:      timeline,
+			Daily7d:          daily7,
+			Events:           recent,
 		})
 	}
 

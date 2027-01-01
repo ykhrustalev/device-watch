@@ -69,4 +69,16 @@ func TestStoreLifecycleAndDailyTotals(t *testing.T) {
 	if daily[1].Date != "2027-01-01" || daily[1].OnlineSec != 7200 {
 		t.Fatalf("want today 2027-01-01 online_sec=7200, got %+v", daily[1])
 	}
+
+	todayStart := time.Date(2027, 1, 1, 0, 0, 0, 0, loc).UTC()
+	firstOn := FirstOnlineSince(events, true, todayStart, now)
+	if firstOn == nil || !firstOn.Equal(t1) {
+		t.Fatalf("want FirstOnlineSince=%v, got %v", t1, firstOn)
+	}
+
+	// Never online during a prior day window
+	prevDayStart := todayStart.AddDate(0, 0, -1)
+	if got := FirstOnlineSince(events, false, prevDayStart, todayStart); got != nil {
+		t.Fatalf("expected nil FirstOnlineSince on prior day, got %v", got)
+	}
 }

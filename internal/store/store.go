@@ -419,6 +419,18 @@ func mergeAdjacentSegments(segs []TimelineSegment) []TimelineSegment {
 	return out
 }
 
+// FirstOnlineSince returns the earliest timestamp within [winStart, now] when the
+// device was online, or nil if it was never online during that window.
+func FirstOnlineSince(events []EventRow, currentOnline bool, winStart, now time.Time) *time.Time {
+	for _, seg := range BuildSegments(events, currentOnline, winStart, now) {
+		if seg.Online {
+			t := seg.Start
+			return &t
+		}
+	}
+	return nil
+}
+
 // ComputeDailyTotals calculates online seconds for each of the last `days` local
 // calendar days (oldest to newest, ending with today in loc).
 func ComputeDailyTotals(events []EventRow, currentOnline bool, now time.Time, loc *time.Location, days int) []DailyTotal {
