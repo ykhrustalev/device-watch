@@ -142,11 +142,16 @@ func (p *ARPProber) Probe(ctx context.Context, targetIPs []string, sweep bool) (
 		ByMAC: make(map[string]string),
 		ByIP:  make(map[string]string),
 	}
+	selfMAC := NormalizeMAC(iface.HardwareAddr)
+	// Seed the local host itself when the interface is up (a host cannot ARP itself).
+	if iface.Flags&net.FlagUp != 0 && selfMAC != "" && srcIP != nil {
+		res.ByMAC[selfMAC] = srcIP.String()
+		res.ByIP[srcIP.String()] = selfMAC
+	}
 	if len(sendList) == 0 {
 		return res, nil
 	}
 
-	selfMAC := NormalizeMAC(iface.HardwareAddr)
 	recvDone := make(chan struct{})
 
 	listenDur := 1500 * time.Millisecond

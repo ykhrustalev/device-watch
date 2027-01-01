@@ -11,11 +11,14 @@ type TailscaleProber struct {
 	Bin string
 }
 
+type tsNodeJSON struct {
+	TailscaleIPs []string `json:"TailscaleIPs"`
+	Online       bool     `json:"Online"`
+}
+
 type tsStatusJSON struct {
-	Peer map[string]struct {
-		TailscaleIPs []string `json:"TailscaleIPs"`
-		Online       bool     `json:"Online"`
-	} `json:"Peer"`
+	Self *tsNodeJSON           `json:"Self"`
+	Peer map[string]tsNodeJSON `json:"Peer"`
 }
 
 // OnlineByIP runs `tailscale status --json` and returns a map of Tailscale IP -> online.
@@ -30,11 +33,20 @@ func (t *TailscaleProber) OnlineByIP(ctx context.Context) (map[string]bool, erro
 	if err != nil {
 		return nil, err
 	}
+	return parseTailscaleStatus(out)
+}
+
+func parseTailscaleStatus(raw []byte) (map[string]bool, error) {
 	var parsed tsStatusJSON
-	if err := json.Unmarshal(out, &parsed); err != nil {
+	if err := json.Unmarshal(raw, &parsed); err != nil {
 		return nil, err
 	}
-	res := make(map[string]bool, len(parsed.Peer))
+	res := make(map[string]bool, len(parsed.Peer)+1)
+	if parsed.Self != nil {
+		for _, ip := range parsed.Self.TailscaleIPs {
+			res[ip] = parsed.Self.Online
+		}
+	}
 	for _, p := range parsed.Peer {
 		for _, ip := range p.TailscaleIPs {
 			res[ip] = p.Online
