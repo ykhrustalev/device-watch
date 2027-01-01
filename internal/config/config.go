@@ -13,10 +13,13 @@ type DeviceConfig struct {
 	ID          string            `json:"id"`
 	Name        string            `json:"name"`
 	Labels      map[string]string `json:"labels,omitempty"`
+	Owner       string            `json:"owner,omitempty"`
+	OwnerLabels map[string]string `json:"owner_labels,omitempty"`
 	Device      string            `json:"device,omitempty"`
 	MAC         string            `json:"mac,omitempty"`
 	IP          string            `json:"ip,omitempty"`
 	TailscaleIP string            `json:"tailscale_ip,omitempty"`
+	Supporting  bool              `json:"supporting,omitempty"`
 }
 
 type Config struct {
@@ -92,21 +95,9 @@ func (c *Config) ApplyDefaultsAndValidate() error {
 		if d.Name == "" {
 			d.Name = d.ID
 		}
-		if len(d.Labels) > 0 {
-			clean := make(map[string]string, len(d.Labels))
-			for k, v := range d.Labels {
-				kl := strings.ToLower(strings.TrimSpace(k))
-				vt := strings.TrimSpace(v)
-				if kl != "" && vt != "" {
-					clean[kl] = vt
-				}
-			}
-			if len(clean) > 0 {
-				d.Labels = clean
-			} else {
-				d.Labels = nil
-			}
-		}
+		d.Labels = normalizeLabelMap(d.Labels)
+		d.Owner = strings.TrimSpace(d.Owner)
+		d.OwnerLabels = normalizeLabelMap(d.OwnerLabels)
 		if d.MAC != "" {
 			hw, err := net.ParseMAC(strings.TrimSpace(d.MAC))
 			if err != nil {
@@ -133,4 +124,22 @@ func (c *Config) ApplyDefaultsAndValidate() error {
 		}
 	}
 	return nil
+}
+
+func normalizeLabelMap(in map[string]string) map[string]string {
+	if len(in) == 0 {
+		return nil
+	}
+	clean := make(map[string]string, len(in))
+	for k, v := range in {
+		kl := strings.ToLower(strings.TrimSpace(k))
+		vt := strings.TrimSpace(v)
+		if kl != "" && vt != "" {
+			clean[kl] = vt
+		}
+	}
+	if len(clean) == 0 {
+		return nil
+	}
+	return clean
 }

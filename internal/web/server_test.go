@@ -20,8 +20,10 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 		PollIntervalSec: 30,
 		Devices: []config.DeviceConfig{{
 			ID:          "aleksandr",
-			Name:        "Aleksandr",
-			Labels:      map[string]string{"RU": "Александр"},
+			Name:        "Windows Laptop",
+			Labels:      map[string]string{"RU": "Ноутбук Windows"},
+			Owner:       "aleksandr",
+			OwnerLabels: map[string]string{"EN": "Aleksandr", "RU": "Александр"},
 			MAC:         "d8:b3:2f:71:37:c5",
 			IP:          "10.129.64.10",
 			TailscaleIP: "100.64.0.13",
@@ -90,11 +92,14 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 	if resp.Devices[0].Since == nil || !resp.Devices[0].Since.Equal(t3) {
 		t.Fatalf("want aleksandr since=%v, got %v", t3, resp.Devices[0].Since)
 	}
-	if resp.Devices[0].Labels["ru"] != "Александр" {
-		t.Fatalf("want aleksandr labels.ru=Александр, got %+v", resp.Devices[0].Labels)
+	if resp.Devices[0].Labels["ru"] != "Ноутбук Windows" {
+		t.Fatalf("want aleksandr labels.ru=Ноутбук Windows, got %+v", resp.Devices[0].Labels)
 	}
-	if len(resp.Devices[1].Labels) != 0 {
-		t.Fatalf("expected empty labels for chromebook, got %+v", resp.Devices[1].Labels)
+	if resp.Devices[0].Owner != "aleksandr" || resp.Devices[0].OwnerLabels["ru"] != "Александр" || resp.Devices[0].OwnerLabels["en"] != "Aleksandr" {
+		t.Fatalf("unexpected aleksandr owner fields: owner=%q owner_labels=%+v", resp.Devices[0].Owner, resp.Devices[0].OwnerLabels)
+	}
+	if len(resp.Devices[1].Labels) != 0 || resp.Devices[1].Owner != "" || len(resp.Devices[1].OwnerLabels) != 0 {
+		t.Fatalf("expected empty labels/owner for chromebook, got %+v", resp.Devices[1])
 	}
 	if resp.Devices[1].TailscaleIP != "" || resp.Devices[1].LANIP != "" || resp.Devices[1].MAC != "aa:bb:cc:dd:ee:01" || resp.Devices[1].FirstOnlineToday != nil {
 		t.Fatalf("unexpected MAC-only device DTO: %+v", resp.Devices[1])
@@ -137,6 +142,10 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 		`dw_lang`,
 		`Устройства`,
 		`Потяните для обновления`,
+		`Home & infrastructure`,
+		`Дом и техника`,
+		`owner_labels`,
+		`Прочие`,
 	} {
 		if !strings.Contains(indexHTML, needle) {
 			t.Fatalf("index.html missing %q", needle)
@@ -229,6 +238,11 @@ func TestStatusSorting(t *testing.T) {
 			{ID: "on-tie-2", Name: "On Tie 2", MAC: "aa:00:00:00:00:08"},
 			{ID: "never-b", Name: "Never B", MAC: "aa:00:00:00:00:09"},
 			{ID: "never-newer-since", Name: "Never Newer", MAC: "aa:00:00:00:00:0a"},
+			{ID: "sup-off-old", Name: "Sup Off Old", MAC: "aa:00:00:00:00:0b", Supporting: true},
+			{ID: "sup-on-old", Name: "Sup On Old", MAC: "aa:00:00:00:00:0c", Supporting: true},
+			{ID: "sup-on-new", Name: "Sup On New", MAC: "aa:00:00:00:00:0d", Supporting: true},
+			{ID: "sup-off-recent", Name: "Sup Off Recent", MAC: "aa:00:00:00:00:0e", Supporting: true},
+			{ID: "sup-never", Name: "Sup Never", MAC: "aa:00:00:00:00:0f", Supporting: true},
 		},
 	}
 	if err := cfg.ApplyDefaultsAndValidate(); err != nil {
@@ -292,6 +306,13 @@ func TestStatusSorting(t *testing.T) {
 	setState("never-a", false, ptr(tSinceOld), nil)
 	setState("never-b", false, ptr(tSinceOld), nil)
 
+	// Supporting devices (always sorted after all primary devices, even when online!):
+	setState("sup-on-new", true, ptr(tSinceNew), ptr(tPoll))
+	setState("sup-on-old", true, ptr(tSinceOld), ptr(tPoll))
+	setState("sup-off-recent", false, ptr(tOffRecent), ptr(tOffRecent))
+	setState("sup-off-old", false, ptr(tOffOld), ptr(tOffOld))
+	setState("sup-never", false, ptr(tSinceOld), nil)
+
 	srv, err := NewServer(cfg, st, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -319,6 +340,11 @@ func TestStatusSorting(t *testing.T) {
 		"never-newer-since",
 		"never-a",
 		"never-b",
+		"sup-on-new",
+		"sup-on-old",
+		"sup-off-recent",
+		"sup-off-old",
+		"sup-never",
 	}
 	if len(resp.Devices) != len(want) {
 		t.Fatalf("want %d devices, got %d", len(want), len(resp.Devices))
@@ -330,6 +356,10 @@ func TestStatusSorting(t *testing.T) {
 				got[j] = d.ID
 			}
 			t.Fatalf("unexpected order at index %d:\nwant: %v\ngot:  %v", i, want, got)
+		}
+		wantSup := strings.HasPrefix(id, "sup-")
+		if resp.Devices[i].Supporting != wantSup {
+			t.Fatalf("device %q: want supporting=%v, got %v", id, wantSup, resp.Devices[i].Supporting)
 		}
 	}
 }

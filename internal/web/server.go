@@ -18,23 +18,29 @@ import (
 var staticFiles embed.FS
 
 type Server struct {
-	cfg          *config.Config
-	store        *store.Store
-	watcher      *watcher.Watcher
-	deviceOrder  []string
-	deviceLabels map[string]map[string]string
-	mux          *http.ServeMux
-	nowFn        func() time.Time
+	cfg               *config.Config
+	store             *store.Store
+	watcher           *watcher.Watcher
+	deviceOrder       []string
+	deviceLabels      map[string]map[string]string
+	deviceOwners      map[string]string
+	deviceOwnerLabels map[string]map[string]string
+	deviceSupporting  map[string]bool
+	mux               *http.ServeMux
+	nowFn             func() time.Time
 }
 
 type DeviceStatusDTO struct {
 	ID               string                  `json:"id"`
 	Name             string                  `json:"name"`
 	Labels           map[string]string       `json:"labels,omitempty"`
+	Owner            string                  `json:"owner,omitempty"`
+	OwnerLabels      map[string]string       `json:"owner_labels,omitempty"`
 	Device           string                  `json:"device"`
 	MAC              string                  `json:"mac,omitempty"`
 	LANIP            string                  `json:"lan_ip,omitempty"`
 	TailscaleIP      string                  `json:"tailscale_ip,omitempty"`
+	Supporting       bool                    `json:"supporting,omitempty"`
 	Online           bool                    `json:"online"`
 	LANOnline        bool                    `json:"lan_online"`
 	TailscaleOnline  bool                    `json:"tailscale_online"`
@@ -70,6 +76,9 @@ type HistoryResponse struct {
 func NewServer(cfg *config.Config, st *store.Store, w *watcher.Watcher) (*Server, error) {
 	order := make([]string, len(cfg.Devices))
 	labels := make(map[string]map[string]string, len(cfg.Devices))
+	owners := make(map[string]string, len(cfg.Devices))
+	ownerLabels := make(map[string]map[string]string, len(cfg.Devices))
+	supporting := make(map[string]bool, len(cfg.Devices))
 	for i, d := range cfg.Devices {
 		order[i] = d.ID
 		if len(d.Labels) > 0 {
@@ -79,15 +88,31 @@ func NewServer(cfg *config.Config, st *store.Store, w *watcher.Watcher) (*Server
 			}
 			labels[d.ID] = cp
 		}
+		if d.Owner != "" {
+			owners[d.ID] = d.Owner
+		}
+		if len(d.OwnerLabels) > 0 {
+			cp := make(map[string]string, len(d.OwnerLabels))
+			for k, v := range d.OwnerLabels {
+				cp[k] = v
+			}
+			ownerLabels[d.ID] = cp
+		}
+		if d.Supporting {
+			supporting[d.ID] = true
+		}
 	}
 	s := &Server{
-		cfg:          cfg,
-		store:        st,
-		watcher:      w,
-		deviceOrder:  order,
-		deviceLabels: labels,
-		mux:          http.NewServeMux(),
-		nowFn:        func() time.Time { return time.Now().UTC() },
+		cfg:               cfg,
+		store:             st,
+		watcher:           w,
+		deviceOrder:       order,
+		deviceLabels:      labels,
+		deviceOwners:      owners,
+		deviceOwnerLabels: ownerLabels,
+		deviceSupporting:  supporting,
+		mux:               http.NewServeMux(),
+		nowFn:             func() time.Time { return time.Now().UTC() },
 	}
 
 	sub, err := fs.Sub(staticFiles, "static")
@@ -176,10 +201,13 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 			ID:               row.ID,
 			Name:             row.Name,
 			Labels:           s.deviceLabels[row.ID],
+			Owner:            s.deviceOwners[row.ID],
+			OwnerLabels:      s.deviceOwnerLabels[row.ID],
 			Device:           row.Device,
 			MAC:              row.MAC,
 			LANIP:            row.LastIP,
 			TailscaleIP:      row.TailscaleIP,
+			Supporting:       s.deviceSupporting[row.ID],
 			Online:           row.Online,
 			LANOnline:        row.LANOnline,
 			TailscaleOnline:  row.TailscaleOnline,
@@ -265,6 +293,9 @@ func (s *Server) handleHistory(w http.ResponseWriter, r *http.Request) {
 func sortDeviceStatuses(dtos []DeviceStatusDTO) {
 	sort.SliceStable(dtos, func(i, j int) bool {
 		a, b := dtos[i], dtos[j]
+		if a.Supporting != b.Supporting {
+			return !a.Supporting
+		}
 		if a.Online != b.Online {
 			return a.Online
 		}

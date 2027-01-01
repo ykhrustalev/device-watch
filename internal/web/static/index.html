@@ -329,6 +329,66 @@
       font-size: 0.9rem;
     }
 
+    /* Person & supporting groups */
+    .groups-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 0.95rem;
+    }
+    .group-section { display: block; }
+    .group-section.supporting {
+      margin-top: 0.35rem;
+      padding-top: 0.95rem;
+      border-top: 1px solid var(--border);
+    }
+    .group-hdr {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 0.5rem;
+      padding: 0 0.2rem 0.42rem;
+    }
+    .group-hdr-left {
+      display: flex;
+      align-items: baseline;
+      gap: 0.5rem;
+      min-width: 0;
+    }
+    .group-title {
+      font-size: 0.94rem;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .group-section.supporting .group-title {
+      font-size: 0.78rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--muted);
+    }
+    .group-badge {
+      font-size: 0.74rem;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .group-badge.on { color: var(--green-bright); font-weight: 600; }
+    .group-col-lbl {
+      font-size: 0.69rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--muted);
+      padding-right: 1.25rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
     /* Detail Modal / Drawer */
     .backdrop {
       position: fixed;
@@ -638,12 +698,8 @@
 
     <div id="err" class="err"></div>
 
-    <main class="table-card" aria-label="Device status list">
-      <div class="table-head">
-        <span id="thDevice">Device</span>
-        <span id="thToday" class="th-today">Today</span>
-      </div>
-      <div id="devList" class="dev-list">
+    <main id="groupsWrap" class="groups-wrap" aria-label="Device status list">
+      <div class="table-card">
         <div class="empty-state" id="loadingState">Loading devices…</div>
       </div>
     </main>
@@ -686,6 +742,9 @@
         loadingDevices: "Loading devices…",
         noDevices: "No devices configured",
         summary: (on, off) => `<span class="on-cnt">${on} online</span> · ${off} offline`,
+        supTitle: "Home & infrastructure",
+        otherGroup: "Other",
+        groupOnline: on => `${on} online`,
         updated: (age, left) => `Updated ${age}s ago · next in ${left}s`,
         colDevice: "Device",
         colToday: "Today",
@@ -743,6 +802,9 @@
         loadingDevices: "Загрузка устройств…",
         noDevices: "Устройства не настроены",
         summary: (on, off) => `<span class="on-cnt">${on} в сети</span> · ${off} не в сети`,
+        supTitle: "Дом и техника",
+        otherGroup: "Прочие",
+        groupOnline: on => `${on} в сети`,
         updated: (age, left) => `Обновлено ${age}с назад · через ${left}с`,
         colDevice: "Устройство",
         colToday: "Сегодня",
@@ -815,14 +877,21 @@
       return (dev && dev.name) || "";
     }
 
+    function ownerDisplayName(dev) {
+      if (dev && dev.owner_labels) {
+        if (dev.owner_labels[lang]) return dev.owner_labels[lang];
+        if (dev.owner_labels.en) return dev.owner_labels.en;
+      }
+      if (dev && dev.owner && dev.owner.toLowerCase() !== "other") return dev.owner;
+      return tr().otherGroup;
+    }
+
     function applyStaticI18n() {
       const s = tr();
       document.documentElement.lang = lang;
       document.title = s.pageTitle;
       document.getElementById("pageHeading").textContent = s.heading;
       document.getElementById("refreshBtn").textContent = s.refresh;
-      document.getElementById("thDevice").textContent = s.colDevice;
-      document.getElementById("thToday").textContent = s.colToday;
       document.getElementById("drawerBack").textContent = s.back;
       document.getElementById("drawerClose").setAttribute("aria-label", s.closeAria);
       const ptrEl = document.getElementById("ptr");
@@ -983,13 +1052,13 @@
         errEl.style.display = "none";
       }
 
-      const list = document.getElementById("devList");
+      const wrap = document.getElementById("groupsWrap");
       if (!devices.length) {
-        list.innerHTML = `<div class="empty-state">${esc(s.noDevices)}</div>`;
+        wrap.innerHTML = `<div class="table-card"><div class="empty-state">${esc(s.noDevices)}</div></div>`;
         return;
       }
 
-      list.innerHTML = devices.map(dev => {
+      const renderRow = dev => {
         const cls = dev.online ? "online" : "offline";
         const displayName = devDisplayName(dev);
         const devLabel = dev.device && dev.device !== displayName && dev.device !== dev.name ? dev.device : "";
@@ -1034,7 +1103,97 @@
             </div>
           </button>
         `;
-      }).join("");
+      };
+
+      const cmpIsoDesc = (aIso, bIso) => {
+        if (!aIso && !bIso) return 0;
+        if (!aIso) return 1;
+        if (!bIso) return -1;
+        const at = new Date(aIso).getTime();
+        const bt = new Date(bIso).getTime();
+        if (at !== bt) return bt - at;
+        return 0;
+      };
+
+      const primary = devices.filter(d => !d.supporting);
+      const supporting = devices.filter(d => d.supporting);
+
+      const groupMap = new Map();
+      primary.forEach((dev, idx) => {
+        const rawKey = (dev.owner || "other").trim().toLowerCase() || "other";
+        let grp = groupMap.get(rawKey);
+        if (!grp) {
+          grp = {
+            key: rawKey,
+            title: ownerDisplayName(dev),
+            isUnowned: rawKey === "other" || rawKey === "shared" || rawKey === "unknown",
+            firstIdx: idx,
+            devices: [],
+          };
+          groupMap.set(rawKey, grp);
+        } else if ((!grp.title || grp.title === s.otherGroup) && dev.owner_labels && dev.owner_labels[lang]) {
+          grp.title = dev.owner_labels[lang];
+        }
+        grp.devices.push(dev);
+      });
+
+      const primaryGroups = Array.from(groupMap.values());
+      primaryGroups.sort((a, b) => {
+        const aOn = a.devices.some(d => d.online);
+        const bOn = b.devices.some(d => d.online);
+        if (aOn !== bOn) return aOn ? -1 : 1;
+        if (a.isUnowned !== b.isUnowned) return a.isUnowned ? 1 : -1;
+        const aTop = a.devices[0];
+        const bTop = b.devices[0];
+        const lastCmp = cmpIsoDesc(aTop && aTop.last_seen, bTop && bTop.last_seen);
+        if (lastCmp !== 0) return lastCmp;
+        const sinceCmp = cmpIsoDesc(aTop && aTop.since, bTop && bTop.since);
+        if (sinceCmp !== 0) return sinceCmp;
+        return a.firstIdx - b.firstIdx;
+      });
+
+      const sections = [];
+      primaryGroups.forEach((grp, idx) => {
+        const onCnt = grp.devices.filter(d => d.online).length;
+        const badgeCls = onCnt > 0 ? "on" : "";
+        const badgeText = onCnt > 0 ? s.groupOnline(onCnt) : s.offline;
+        sections.push(`
+          <section class="group-section" data-owner="${esc(grp.key)}">
+            <div class="group-hdr">
+              <div class="group-hdr-left">
+                <h2 class="group-title">${esc(grp.title)}</h2>
+                <span class="group-badge ${badgeCls}">· ${esc(badgeText)}</span>
+              </div>
+              ${idx === 0 ? `<span class="group-col-lbl">${esc(s.colToday)}</span>` : ""}
+            </div>
+            <div class="table-card">
+              <div class="dev-list">${grp.devices.map(renderRow).join("")}</div>
+            </div>
+          </section>
+        `);
+      });
+
+      if (supporting.length) {
+        const supOnCnt = supporting.filter(d => d.online).length;
+        const badgeCls = supOnCnt > 0 ? "on" : "";
+        const badgeText = supOnCnt > 0 ? s.groupOnline(supOnCnt) : s.offline;
+        sections.push(`
+          <section class="group-section supporting" id="supportingSection">
+            <div class="group-hdr">
+              <div class="group-hdr-left">
+                <h2 class="group-title">${esc(s.supTitle)}</h2>
+                <span class="group-badge ${badgeCls}">· ${esc(badgeText)}</span>
+              </div>
+              <span class="group-col-lbl">${esc(s.colToday)}</span>
+            </div>
+            <div class="table-card">
+              <div class="dev-list">${supporting.map(renderRow).join("")}</div>
+            </div>
+          </section>
+        `);
+      }
+
+      wrap.innerHTML = sections.join("");
     }
 
     function renderDetail() {
@@ -1050,7 +1209,13 @@
       const winSpan = Math.max(1, winEnd - winStart);
 
       document.getElementById("sheetTitle").textContent = devDisplayName(dev);
-      document.getElementById("sheetSub").textContent = dev.device || dev.id;
+      const subParts = [];
+      if (!dev.supporting && dev.owner && dev.owner.toLowerCase() !== "other") {
+        subParts.push(ownerDisplayName(dev));
+      }
+      const rawDev = dev.device || dev.id;
+      if (rawDev && rawDev !== devDisplayName(dev)) subParts.push(rawDev);
+      document.getElementById("sheetSub").textContent = subParts.join(" · ") || dev.id;
 
       const cls = dev.online ? "online" : "offline";
       const stateWord = dev.online ? s.online : s.offline;
@@ -1399,7 +1564,7 @@
       if (btn && btn.dataset.lang) setLang(btn.dataset.lang);
     });
 
-    document.getElementById("devList").addEventListener("click", e => {
+    document.getElementById("groupsWrap").addEventListener("click", e => {
       const row = e.target.closest(".dev-row");
       if (row && row.dataset.id) {
         openDetail(row.dataset.id);
