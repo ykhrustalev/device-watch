@@ -17,17 +17,19 @@ import (
 var staticFiles embed.FS
 
 type Server struct {
-	cfg         *config.Config
-	store       *store.Store
-	watcher     *watcher.Watcher
-	deviceOrder []string
-	mux         *http.ServeMux
-	nowFn       func() time.Time
+	cfg          *config.Config
+	store        *store.Store
+	watcher      *watcher.Watcher
+	deviceOrder  []string
+	deviceLabels map[string]map[string]string
+	mux          *http.ServeMux
+	nowFn        func() time.Time
 }
 
 type DeviceStatusDTO struct {
 	ID               string                  `json:"id"`
 	Name             string                  `json:"name"`
+	Labels           map[string]string       `json:"labels,omitempty"`
 	Device           string                  `json:"device"`
 	MAC              string                  `json:"mac,omitempty"`
 	LANIP            string                  `json:"lan_ip,omitempty"`
@@ -66,16 +68,25 @@ type HistoryResponse struct {
 
 func NewServer(cfg *config.Config, st *store.Store, w *watcher.Watcher) (*Server, error) {
 	order := make([]string, len(cfg.Devices))
+	labels := make(map[string]map[string]string, len(cfg.Devices))
 	for i, d := range cfg.Devices {
 		order[i] = d.ID
+		if len(d.Labels) > 0 {
+			cp := make(map[string]string, len(d.Labels))
+			for k, v := range d.Labels {
+				cp[k] = v
+			}
+			labels[d.ID] = cp
+		}
 	}
 	s := &Server{
-		cfg:         cfg,
-		store:       st,
-		watcher:     w,
-		deviceOrder: order,
-		mux:         http.NewServeMux(),
-		nowFn:       func() time.Time { return time.Now().UTC() },
+		cfg:          cfg,
+		store:        st,
+		watcher:      w,
+		deviceOrder:  order,
+		deviceLabels: labels,
+		mux:          http.NewServeMux(),
+		nowFn:        func() time.Time { return time.Now().UTC() },
 	}
 
 	sub, err := fs.Sub(staticFiles, "static")
@@ -163,6 +174,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		dtos = append(dtos, DeviceStatusDTO{
 			ID:               row.ID,
 			Name:             row.Name,
+			Labels:           s.deviceLabels[row.ID],
 			Device:           row.Device,
 			MAC:              row.MAC,
 			LANIP:            row.LastIP,

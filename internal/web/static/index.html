@@ -106,30 +106,60 @@
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem;
-    }
-    .hdr-title {
-      display: flex;
-      align-items: baseline;
       gap: 0.6rem;
-      min-width: 0;
+    }
+    .hdr-actions {
+      display: flex;
+      align-items: center;
+      gap: 0.45rem;
+      flex-shrink: 0;
     }
     h1 {
       font-size: 1.4rem;
       font-weight: 700;
       letter-spacing: -0.02em;
+      min-width: 0;
+    }
+    .lang-toggle {
+      display: inline-flex;
+      align-items: center;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      min-height: 34px;
+    }
+    .lang-toggle button {
+      appearance: none;
+      -webkit-appearance: none;
+      background: transparent;
+      border: 0;
+      color: var(--muted);
+      font: inherit;
+      font-size: 0.74rem;
+      font-weight: 600;
+      letter-spacing: 0.03em;
+      padding: 0.28rem 0.46rem;
+      border-radius: 6px;
+      cursor: pointer;
+      touch-action: manipulation;
+    }
+    .lang-toggle button.active {
+      background: var(--surface-2);
+      color: var(--text);
     }
     .summary {
-      font-size: 0.84rem;
+      font-size: 0.82rem;
       color: var(--muted);
       white-space: nowrap;
     }
     .summary .on-cnt { color: var(--green-bright); font-weight: 600; }
     .hdr-meta {
       display: flex;
-      align-items: center;
+      flex-wrap: wrap;
+      align-items: baseline;
       justify-content: space-between;
-      gap: 0.5rem;
+      gap: 0.25rem 0.65rem;
       color: var(--muted);
       font-size: 0.78rem;
     }
@@ -591,15 +621,18 @@
     </div>
     <header>
       <div class="hdr-top">
-        <div class="hdr-title">
-          <h1>Devices</h1>
-          <span id="summary" class="summary"></span>
+        <h1 id="pageHeading">Devices</h1>
+        <div class="hdr-actions">
+          <div class="lang-toggle" id="langToggle" role="group" aria-label="Language">
+            <button type="button" data-lang="ru">RU</button>
+            <button type="button" data-lang="en">EN</button>
+          </div>
+          <button class="refresh" id="refreshBtn" type="button">Refresh</button>
         </div>
-        <button class="refresh" id="refreshBtn" type="button">Refresh</button>
       </div>
       <div class="hdr-meta">
+        <span id="summary" class="summary"></span>
         <span id="updated">Loading…</span>
-        <span id="tzLabel"></span>
       </div>
     </header>
 
@@ -607,11 +640,11 @@
 
     <main class="table-card" aria-label="Device status list">
       <div class="table-head">
-        <span>Device</span>
-        <span class="th-today">Today</span>
+        <span id="thDevice">Device</span>
+        <span id="thToday" class="th-today">Today</span>
       </div>
       <div id="devList" class="dev-list">
-        <div class="empty-state">Loading devices…</div>
+        <div class="empty-state" id="loadingState">Loading devices…</div>
       </div>
     </main>
   </div>
@@ -633,6 +666,193 @@
 
   <script>
     const REFRESH_MS = 30000;
+    const LANG_STORAGE_KEY = "dw_lang";
+
+    function ruPlural(n, one, few, many) {
+      const mod10 = n % 10;
+      const mod100 = n % 100;
+      if (mod10 === 1 && mod100 !== 11) return n + " " + one;
+      if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return n + " " + few;
+      return n + " " + many;
+    }
+
+    const I18N = {
+      en: {
+        locale: "en-US",
+        pageTitle: "Devices · device-watch",
+        heading: "Devices",
+        refresh: "Refresh",
+        loading: "Loading…",
+        loadingDevices: "Loading devices…",
+        noDevices: "No devices configured",
+        summary: (on, off) => `<span class="on-cnt">${on} online</span> · ${off} offline`,
+        updated: (age, left) => `Updated ${age}s ago · next in ${left}s`,
+        colDevice: "Device",
+        colToday: "Today",
+        ptrPull: "Pull to refresh",
+        ptrRelease: "Release to refresh",
+        ptrLoading: "Refreshing…",
+        online: "Online",
+        offline: "Offline",
+        active: "active",
+        sincePrefix: "since ",
+        firstShort: "1st ",
+        lastSeenPrefix: "Last seen ",
+        offlineNotSeen: "Offline · not seen yet",
+        waitingPoll: "Waiting for poll…",
+        back: "← Back",
+        closeAria: "Close",
+        factOnlineFor: "Online for",
+        factOfflineFor: "Offline for",
+        factOnlineToday: "Online today",
+        factFirstToday: "First online today",
+        factLastSeen: "Last seen",
+        firstOnlineTodaySub: "first seen today",
+        currentSessionSub: "current session",
+        noActivityTodaySub: "no activity today",
+        notToday: "Not today",
+        activeNow: "Active now",
+        lastPollPrefix: "last poll ",
+        lastActivitySub: "last activity",
+        notSeenYet: "Not seen yet",
+        sinceTrackingSub: "since tracking started",
+        sec24h: "Last 24 hours",
+        nowWord: "now",
+        sec7d: "Last 7 days",
+        dailyOnlineTime: "daily online time",
+        secHistory: "History (last 14 days)",
+        loading14d: "Loading 14d…",
+        eventsCount: n => n === 1 ? "1 event" : (n + " events"),
+        noEvents: "No transitions recorded yet",
+        secTech: "Technical details",
+        probeWarning: "Probe warning: ",
+        loadFailed: "Failed to load /api/status: ",
+        todayWord: "Today",
+        yesterdayWord: "Yesterday",
+        srcLan: "LAN",
+        srcTs: "Tailscale",
+        srcBoth: "LAN + Tailscale",
+        uD: "d", uH: "h", uM: "m", uS: "s", lt1m: "<1m",
+      },
+      ru: {
+        locale: "ru-RU",
+        pageTitle: "Устройства · device-watch",
+        heading: "Устройства",
+        refresh: "Обновить",
+        loading: "Загрузка…",
+        loadingDevices: "Загрузка устройств…",
+        noDevices: "Устройства не настроены",
+        summary: (on, off) => `<span class="on-cnt">${on} в сети</span> · ${off} не в сети`,
+        updated: (age, left) => `Обновлено ${age}с назад · через ${left}с`,
+        colDevice: "Устройство",
+        colToday: "Сегодня",
+        ptrPull: "Потяните для обновления",
+        ptrRelease: "Отпустите для обновления",
+        ptrLoading: "Обновление…",
+        online: "В сети",
+        offline: "Не в сети",
+        active: "активно",
+        sincePrefix: "с ",
+        firstShort: "1-й раз ",
+        lastSeenPrefix: "Последний раз ",
+        offlineNotSeen: "Ещё не появлялся",
+        waitingPoll: "Ожидание опроса…",
+        back: "← Назад",
+        closeAria: "Закрыть",
+        factOnlineFor: "Текущий статус · в сети",
+        factOfflineFor: "Текущий статус · не в сети",
+        factOnlineToday: "В сети сегодня",
+        factFirstToday: "Первый раз сегодня",
+        factLastSeen: "Последний раз в сети",
+        firstOnlineTodaySub: "первое появление",
+        currentSessionSub: "текущая сессия",
+        noActivityTodaySub: "сегодня не в сети",
+        notToday: "Не сегодня",
+        activeNow: "Сейчас в сети",
+        lastPollPrefix: "опрос ",
+        lastActivitySub: "последняя активность",
+        notSeenYet: "Ещё не появлялся",
+        sinceTrackingSub: "с начала наблюдения",
+        sec24h: "Последние 24 часа",
+        nowWord: "сейчас",
+        sec7d: "Последние 7 дней",
+        dailyOnlineTime: "время в сети за день",
+        secHistory: "История (14 дней)",
+        loading14d: "Загрузка…",
+        eventsCount: n => ruPlural(n, "событие", "события", "событий"),
+        noEvents: "Переходов пока нет",
+        secTech: "Технические данные",
+        probeWarning: "Предупреждение опроса: ",
+        loadFailed: "Не удалось загрузить /api/status: ",
+        todayWord: "Сегодня",
+        yesterdayWord: "Вчера",
+        srcLan: "LAN",
+        srcTs: "Tailscale",
+        srcBoth: "LAN + Tailscale",
+        uD: "д", uH: "ч", uM: "м", uS: "с", lt1m: "<1м",
+      },
+    };
+
+    function detectLang() {
+      try {
+        const saved = localStorage.getItem(LANG_STORAGE_KEY);
+        if (saved === "ru" || saved === "en") return saved;
+      } catch (_) {}
+      const langs = (Array.isArray(navigator.languages) && navigator.languages.length)
+        ? navigator.languages
+        : [navigator.language || "en"];
+      for (const l of langs) {
+        if (String(l || "").toLowerCase().startsWith("ru")) return "ru";
+      }
+      return "en";
+    }
+
+    let lang = detectLang();
+    function tr() { return I18N[lang] || I18N.en; }
+
+    function devDisplayName(dev) {
+      if (dev && dev.labels && dev.labels[lang]) return dev.labels[lang];
+      return (dev && dev.name) || "";
+    }
+
+    function applyStaticI18n() {
+      const s = tr();
+      document.documentElement.lang = lang;
+      document.title = s.pageTitle;
+      document.getElementById("pageHeading").textContent = s.heading;
+      document.getElementById("refreshBtn").textContent = s.refresh;
+      document.getElementById("thDevice").textContent = s.colDevice;
+      document.getElementById("thToday").textContent = s.colToday;
+      document.getElementById("drawerBack").textContent = s.back;
+      document.getElementById("drawerClose").setAttribute("aria-label", s.closeAria);
+      const ptrEl = document.getElementById("ptr");
+      if (!ptrEl.classList.contains("loading") && !ptrEl.classList.contains("ready")) {
+        document.getElementById("ptrText").textContent = s.ptrPull;
+      }
+      if (!lastUpdated) {
+        document.getElementById("updated").textContent = s.loading;
+      }
+      const loadingEl = document.getElementById("loadingState");
+      if (loadingEl) loadingEl.textContent = s.loadingDevices;
+      for (const btn of document.querySelectorAll("#langToggle button")) {
+        const active = btn.dataset.lang === lang;
+        btn.classList.toggle("active", active);
+        btn.setAttribute("aria-pressed", String(active));
+      }
+    }
+
+    function setLang(nextLang) {
+      if (nextLang !== "ru" && nextLang !== "en") return;
+      lang = nextLang;
+      try { localStorage.setItem(LANG_STORAGE_KEY, lang); } catch (_) {}
+      applyStaticI18n();
+      if (latestStatus) {
+        renderTable(latestStatus);
+        if (selectedDeviceId) renderDetail();
+      }
+      updateTicker();
+    }
+
     let latestStatus = null;
     let lastUpdated = null;
     let nextRefreshAt = Date.now() + REFRESH_MS;
@@ -650,36 +870,40 @@
 
     function fmtDur(sec) {
       if (sec == null || sec < 0) return "—";
+      const s = tr();
       const d = Math.floor(sec / 86400);
       const h = Math.floor((sec % 86400) / 3600);
       const m = Math.floor((sec % 3600) / 60);
-      if (d > 0) return h > 0 ? (d + "d " + h + "h") : (d + "d");
-      if (h > 0) return m > 0 ? (h + "h " + m + "m") : (h + "h");
-      if (m > 0) return m + "m";
-      return Math.floor(sec) + "s";
+      if (d > 0) return h > 0 ? (d + s.uD + " " + h + s.uH) : (d + s.uD);
+      if (h > 0) return m > 0 ? (h + s.uH + " " + m + s.uM) : (h + s.uH);
+      if (m > 0) return m + s.uM;
+      return Math.floor(sec) + s.uS;
     }
 
     function fmtTodayCompact(sec) {
-      if (!sec || sec <= 0) return "0m";
-      if (sec < 60) return "<1m";
+      const s = tr();
+      if (!sec || sec <= 0) return "0" + s.uM;
+      if (sec < 60) return s.lt1m;
       const h = Math.floor(sec / 3600);
       const m = Math.floor((sec % 3600) / 60);
-      if (h > 0) return m > 0 ? (h + "h " + m + "m") : (h + "h");
-      return m + "m";
+      if (h > 0) return m > 0 ? (h + s.uH + " " + m + s.uM) : (h + s.uH);
+      return m + s.uM;
     }
 
     function fmtShortHours(sec) {
-      if (!sec || sec < 60) return "0m";
+      const s = tr();
+      if (!sec || sec < 60) return "0" + s.uM;
       const h = sec / 3600;
-      if (h >= 1) return h.toFixed(h >= 10 ? 0 : 1) + "h";
-      return Math.round(sec / 60) + "m";
+      if (h >= 1) return h.toFixed(h >= 10 ? 0 : 1) + s.uH;
+      return Math.round(sec / 60) + s.uM;
     }
 
     function fmtClock(iso, tz) {
       if (!iso) return "—";
-      return new Date(iso).toLocaleTimeString("en-GB", {
+      return new Date(iso).toLocaleTimeString(tr().locale, {
         hour: "2-digit",
         minute: "2-digit",
+        hour12: false,
         hourCycle: "h23",
         timeZone: tz,
       });
@@ -700,22 +924,24 @@
       return dt.toISOString().slice(0, 10);
     }
 
-    // Human-friendly timestamp in configured timezone:
-    // "Today 12:22", "Yesterday 22:32", "Dec 28" (or "Dec 28, 14:05" when withTimeForOlder=true).
+    // Human-friendly localized timestamp in configured timezone:
+    // EN: "Today 12:22", "Yesterday 22:32", "Dec 28" / "Dec 28, 14:05"
+    // RU: "Сегодня 12:22", "Вчера 22:32", "28 дек." / "28 дек., 20:24"
     function fmtHumanTime(iso, tz, nowIso, withTimeForOlder) {
       if (!iso) return "—";
+      const s = tr();
       const dt = new Date(iso);
       const nowDt = nowIso ? new Date(nowIso) : new Date();
       const dtYMD = ymdInTZ(dt, tz);
       const todayYMD = ymdInTZ(nowDt, tz);
       if (dtYMD === todayYMD) {
-        return "Today " + fmtClock(iso, tz);
+        return s.todayWord + " " + fmtClock(iso, tz);
       }
       if (dtYMD === prevYMD(todayYMD)) {
-        return "Yesterday " + fmtClock(iso, tz);
+        return s.yesterdayWord + " " + fmtClock(iso, tz);
       }
       const sameYear = dtYMD.slice(0, 4) === todayYMD.slice(0, 4);
-      const dateStr = dt.toLocaleDateString("en-US", {
+      const dateStr = dt.toLocaleDateString(s.locale, {
         month: "short",
         day: "numeric",
         ...(sameYear ? {} : { year: "numeric" }),
@@ -727,31 +953,31 @@
     function fmtWeekday(ymd) {
       const [y, m, d] = ymd.split("-").map(Number);
       const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
-      return dt.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" });
+      return dt.toLocaleDateString(tr().locale, { weekday: "short", timeZone: "UTC" });
     }
 
     function fmtSource(src) {
+      const s = tr();
       if (!src || src === "none") return "";
-      if (src === "lan+tailscale") return "LAN + Tailscale";
-      if (src === "lan") return "LAN";
-      if (src === "tailscale") return "Tailscale";
+      if (src === "lan+tailscale") return s.srcBoth;
+      if (src === "lan") return s.srcLan;
+      if (src === "tailscale") return s.srcTs;
       return src;
     }
 
     function renderTable(data) {
+      const s = tr();
       const tz = data.timezone || undefined;
       const nowIso = data.updated_at;
       const devices = data.devices || [];
 
       const onlineCount = devices.filter(d => d.online).length;
       const offlineCount = devices.length - onlineCount;
-      document.getElementById("summary").innerHTML =
-        `<span class="on-cnt">${onlineCount} online</span> · ${offlineCount} offline`;
-      document.getElementById("tzLabel").textContent = data.timezone || "";
+      document.getElementById("summary").innerHTML = s.summary(onlineCount, offlineCount);
 
       const errEl = document.getElementById("err");
       if (data.last_poll_error) {
-        errEl.textContent = "Probe warning: " + data.last_poll_error;
+        errEl.textContent = s.probeWarning + data.last_poll_error;
         errEl.style.display = "block";
       } else {
         errEl.style.display = "none";
@@ -759,31 +985,32 @@
 
       const list = document.getElementById("devList");
       if (!devices.length) {
-        list.innerHTML = '<div class="empty-state">No devices configured</div>';
+        list.innerHTML = `<div class="empty-state">${esc(s.noDevices)}</div>`;
         return;
       }
 
       list.innerHTML = devices.map(dev => {
         const cls = dev.online ? "online" : "offline";
-        const devLabel = dev.device && dev.device !== dev.name ? dev.device : "";
+        const displayName = devDisplayName(dev);
+        const devLabel = dev.device && dev.device !== displayName && dev.device !== dev.name ? dev.device : "";
 
         let subline = "";
         if (dev.online) {
-          const sinceStr = dev.since ? ("since " + fmtHumanTime(dev.since, tz, nowIso, false)) : "active";
+          const sinceStr = dev.since ? (s.sincePrefix + fmtHumanTime(dev.since, tz, nowIso, false)) : s.active;
           let firstExtra = "";
           if (dev.first_online_today && dev.since) {
             const diffMs = new Date(dev.since).getTime() - new Date(dev.first_online_today).getTime();
             if (diffMs > 120000) {
-              firstExtra = " · 1st " + fmtClock(dev.first_online_today, tz);
+              firstExtra = " · " + s.firstShort + fmtClock(dev.first_online_today, tz);
             }
           }
-          subline = `<span class="st-on">Online</span> · ${esc(sinceStr + firstExtra)}`;
+          subline = `<span class="st-on">${esc(s.online)}</span> · ${esc(sinceStr + firstExtra)}`;
         } else if (dev.last_seen) {
-          subline = `Last seen ${esc(fmtHumanTime(dev.last_seen, tz, nowIso, false))}`;
+          subline = `${esc(s.lastSeenPrefix + fmtHumanTime(dev.last_seen, tz, nowIso, false))}`;
         } else if (dev.since) {
-          subline = "Offline · not seen yet";
+          subline = esc(s.offlineNotSeen);
         } else {
-          subline = "Waiting for poll…";
+          subline = esc(s.waitingPoll);
         }
 
         const todaySec = dev.today_online_sec || 0;
@@ -795,7 +1022,7 @@
               <span class="status-dot ${cls}" aria-hidden="true"></span>
               <div class="row-info">
                 <div class="row-line1">
-                  <span class="row-name">${esc(dev.name)}</span>
+                  <span class="row-name">${esc(displayName)}</span>
                   ${devLabel ? `<span class="row-device">${esc(devLabel)}</span>` : ""}
                 </div>
                 <div class="row-line2">${subline}</div>
@@ -815,47 +1042,48 @@
       const dev = (latestStatus.devices || []).find(d => d.id === selectedDeviceId);
       if (!dev) return;
 
+      const s = tr();
       const tz = latestStatus.timezone || undefined;
       const nowIso = latestStatus.updated_at;
       const winStart = new Date(latestStatus.window_start).getTime();
       const winEnd = new Date(latestStatus.updated_at).getTime();
       const winSpan = Math.max(1, winEnd - winStart);
 
-      document.getElementById("sheetTitle").textContent = dev.name;
+      document.getElementById("sheetTitle").textContent = devDisplayName(dev);
       document.getElementById("sheetSub").textContent = dev.device || dev.id;
 
       const cls = dev.online ? "online" : "offline";
-      const stateWord = dev.online ? "Online" : "Offline";
+      const stateWord = dev.online ? s.online : s.offline;
       const pills = [];
-      if (dev.lan_online) pills.push('<span class="pill">LAN</span>');
-      if (dev.tailscale_online) pills.push('<span class="pill">Tailscale</span>');
+      if (dev.lan_online) pills.push(`<span class="pill">${esc(s.srcLan)}</span>`);
+      if (dev.tailscale_online) pills.push(`<span class="pill">${esc(s.srcTs)}</span>`);
 
       // Quick facts
       const durText = dev.duration_sec != null ? fmtDur(dev.duration_sec) : "—";
-      const sinceSub = dev.since ? ("since " + fmtHumanTime(dev.since, tz, nowIso, true)) : "waiting for poll";
+      const sinceSub = dev.since ? (s.sincePrefix + fmtHumanTime(dev.since, tz, nowIso, true)) : s.waitingPoll;
 
       const spottedVal = dev.first_online_today
         ? fmtHumanTime(dev.first_online_today, tz, nowIso, false)
-        : (dev.online && dev.since ? fmtHumanTime(dev.since, tz, nowIso, false) : "Not today");
+        : (dev.online && dev.since ? fmtHumanTime(dev.since, tz, nowIso, false) : s.notToday);
       const spottedSub = dev.first_online_today
-        ? "first online today"
-        : (dev.online ? "current session" : "no activity today");
+        ? s.firstOnlineTodaySub
+        : (dev.online ? s.currentSessionSub : s.noActivityTodaySub);
 
       const lastSeenVal = dev.online
-        ? "Active now"
-        : (dev.last_seen ? fmtHumanTime(dev.last_seen, tz, nowIso, true) : "Not seen yet");
+        ? s.activeNow
+        : (dev.last_seen ? fmtHumanTime(dev.last_seen, tz, nowIso, true) : s.notSeenYet);
       const lastSeenSub = dev.online && dev.last_seen
-        ? ("last poll " + fmtClock(dev.last_seen, tz))
-        : (dev.last_seen ? "last activity" : "since tracking started");
+        ? (s.lastPollPrefix + fmtClock(dev.last_seen, tz))
+        : (dev.last_seen ? s.lastActivitySub : s.sinceTrackingSub);
 
       const todayVal = fmtTodayCompact(dev.today_online_sec || 0);
 
       // 24h timeline
       const segs = (dev.timeline_24h || []).map(seg => {
-        const s = new Date(seg.start).getTime();
-        const e = new Date(seg.end).getTime();
-        const pct = Math.max(0, ((e - s) / winSpan) * 100);
-        const tip = (seg.online ? "Online" : "Offline") + ": " +
+        const st = new Date(seg.start).getTime();
+        const en = new Date(seg.end).getTime();
+        const pct = Math.max(0, ((en - st) / winSpan) * 100);
+        const tip = (seg.online ? s.online : s.offline) + ": " +
           fmtHumanTime(seg.start, tz, nowIso, true) + " – " + fmtClock(seg.end, tz);
         return `<span class="${seg.online ? "on" : "off"}" style="width:${pct.toFixed(3)}%" title="${esc(tip)}"></span>`;
       }).join("");
@@ -867,7 +1095,7 @@
         const pct = Math.min(100, Math.round(((d.online_sec || 0) / maxSec) * 100));
         return `
           <div class="day-col" title="${esc(d.date)}: ${fmtDur(d.online_sec)}">
-            <div class="day-val">${fmtShortHours(d.online_sec)}</div>
+            <div class="day-val">${esc(fmtShortHours(d.online_sec))}</div>
             <div class="day-bar-bg"><div class="day-bar-fill" style="height:${pct}%"></div></div>
             <div class="day-lbl">${esc(fmtWeekday(d.date))}</div>
           </div>
@@ -880,8 +1108,8 @@
         ? histState.events
         : (dev.events || []);
       const histMeta = histState && histState.loading && !histState.events
-        ? "Loading 14d…"
-        : (events.length + (events.length === 1 ? " event" : " events"));
+        ? s.loading14d
+        : s.eventsCount(events.length);
 
       const evHtml = events.length
         ? events.map(ev => {
@@ -891,41 +1119,41 @@
               <li>
                 <div class="ev-left">
                   <span class="ev-dot ${isOn ? "on" : "off"}"></span>
-                  <span class="ev-state ${isOn ? "on" : "off"}">${isOn ? "Online" : "Offline"}</span>
+                  <span class="ev-state ${isOn ? "on" : "off"}">${esc(isOn ? s.online : s.offline)}</span>
                   ${srcLabel ? `<span class="ev-src">${esc(srcLabel)}</span>` : ""}
                 </div>
                 <span class="ev-time">${esc(fmtHumanTime(ev.ts, tz, nowIso, true))}</span>
               </li>
             `;
           }).join("")
-        : '<div class="hist-empty">No transitions recorded yet</div>';
+        : `<div class="hist-empty">${esc(s.noEvents)}</div>`;
 
       const body = document.getElementById("sheetBody");
       const prevScroll = body.scrollTop;
       body.innerHTML = `
         <div class="status-strip">
-          <span class="badge ${cls}"><span class="dot"></span>${stateWord}</span>
+          <span class="badge ${cls}"><span class="dot"></span>${esc(stateWord)}</span>
           ${pills.join("")}
         </div>
 
         <div class="facts">
           <div class="fact">
-            <div class="k">${dev.online ? "Online for" : "Offline for"}</div>
+            <div class="k">${esc(dev.online ? s.factOnlineFor : s.factOfflineFor)}</div>
             <div class="v">${esc(durText)}</div>
             <div class="s">${esc(sinceSub)}</div>
           </div>
           <div class="fact">
-            <div class="k">Online today</div>
+            <div class="k">${esc(s.factOnlineToday)}</div>
             <div class="v">${esc(todayVal)}</div>
             <div class="s">${esc(latestStatus.timezone || "")}</div>
           </div>
           <div class="fact">
-            <div class="k">Spotted online</div>
+            <div class="k">${esc(s.factFirstToday)}</div>
             <div class="v">${esc(spottedVal)}</div>
             <div class="s">${esc(spottedSub)}</div>
           </div>
           <div class="fact">
-            <div class="k">Last seen</div>
+            <div class="k">${esc(s.factLastSeen)}</div>
             <div class="v">${esc(lastSeenVal)}</div>
             <div class="s">${esc(lastSeenSub)}</div>
           </div>
@@ -933,30 +1161,30 @@
 
         <div>
           <div class="sec-head">
-            <b>Last 24 hours</b>
-            <span>${esc(fmtClock(latestStatus.window_start, tz))} → now</span>
+            <b>${esc(s.sec24h)}</b>
+            <span>${esc(fmtClock(latestStatus.window_start, tz))} → ${esc(s.nowWord)}</span>
           </div>
           <div class="tl">${segs}</div>
         </div>
 
         <div>
           <div class="sec-head">
-            <b>Last 7 days</b>
-            <span>daily online time</span>
+            <b>${esc(s.sec7d)}</b>
+            <span>${esc(s.dailyOnlineTime)}</span>
           </div>
           <div class="daily">${dailyHtml}</div>
         </div>
 
         <div>
           <div class="sec-head">
-            <b>History (last 14 days)</b>
+            <b>${esc(s.secHistory)}</b>
             <span>${esc(histMeta)}</span>
           </div>
           <ul class="history-list">${evHtml}</ul>
         </div>
 
         <div class="tech">
-          <div class="sec-head"><b>Technical details</b></div>
+          <div class="sec-head"><b>${esc(s.secTech)}</b></div>
           <div class="tech-grid">
             <span>LAN IP <b>${esc(dev.lan_ip || "—")}</b></span>
             ${dev.mac ? `<span>MAC <b>${esc(dev.mac)}</b></span>` : ""}
@@ -1008,10 +1236,13 @@
 
     function updateTicker() {
       const el = document.getElementById("updated");
-      if (!lastUpdated) return;
+      if (!lastUpdated) {
+        el.textContent = tr().loading;
+        return;
+      }
       const age = Math.max(0, Math.round((Date.now() - lastUpdated) / 1000));
       const left = Math.max(0, Math.ceil((nextRefreshAt - Date.now()) / 1000));
-      el.textContent = "Updated " + age + "s ago · next in " + left + "s";
+      el.textContent = tr().updated(age, left);
     }
 
     async function load() {
@@ -1033,7 +1264,7 @@
           }
           updateTicker();
         } catch (e) {
-          errEl.textContent = "Failed to load /api/status: " + e.message;
+          errEl.textContent = tr().loadFailed + e.message;
           errEl.style.display = "block";
         } finally {
           inFlightLoad = null;
@@ -1104,10 +1335,11 @@
           pullDist = Math.min(MAX_PULL, Math.round(dy * 0.55));
           const ready = pullDist >= PULL_THRESHOLD;
           const opacity = Math.min(1, pullDist / (PULL_THRESHOLD * 0.85));
-          setPtr(pullDist, opacity, ready ? "ready" : "pull", ready ? "Release to refresh" : "Pull to refresh", false);
+          const s = tr();
+          setPtr(pullDist, opacity, ready ? "ready" : "pull", ready ? s.ptrRelease : s.ptrPull, false);
         } else {
           pullDist = 0;
-          setPtr(0, 0, "idle", "Pull to refresh", false);
+          setPtr(0, 0, "idle", tr().ptrPull, false);
         }
       }, { passive: false });
 
@@ -1119,12 +1351,12 @@
         pullDist = 0;
 
         if (!shouldRefresh) {
-          setPtr(0, 0, "idle", "Pull to refresh", true);
+          setPtr(0, 0, "idle", tr().ptrPull, true);
           return;
         }
 
         refreshing = true;
-        setPtr(48, 1, "loading", "Refreshing…", true);
+        setPtr(48, 1, "loading", tr().ptrLoading, true);
         const started = Date.now();
         try {
           await load();
@@ -1132,7 +1364,7 @@
           const elapsed = Date.now() - started;
           const minShow = Math.max(0, 260 - elapsed);
           setTimeout(() => {
-            setPtr(0, 0, "idle", "Pull to refresh", true);
+            setPtr(0, 0, "idle", tr().ptrPull, true);
             refreshing = false;
           }, minShow);
         }
@@ -1144,7 +1376,7 @@
         tracking = false;
         pullActive = false;
         pullDist = 0;
-        if (!refreshing) setPtr(0, 0, "idle", "Pull to refresh", true);
+        if (!refreshing) setPtr(0, 0, "idle", tr().ptrPull, true);
       }, { passive: true });
     })();
 
@@ -1160,6 +1392,11 @@
       if (e.persisted || Date.now() - lastLoadStartedAt >= 1000) {
         refreshOnResume();
       }
+    });
+
+    document.getElementById("langToggle").addEventListener("click", e => {
+      const btn = e.target.closest("button[data-lang]");
+      if (btn && btn.dataset.lang) setLang(btn.dataset.lang);
     });
 
     document.getElementById("devList").addEventListener("click", e => {
@@ -1179,6 +1416,7 @@
     });
     document.getElementById("refreshBtn").addEventListener("click", load);
 
+    applyStaticI18n();
     load();
     setInterval(load, REFRESH_MS);
     setInterval(updateTicker, 1000);

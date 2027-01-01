@@ -21,6 +21,7 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 		Devices: []config.DeviceConfig{{
 			ID:          "aleksandr",
 			Name:        "Aleksandr",
+			Labels:      map[string]string{"RU": "Александр"},
 			MAC:         "d8:b3:2f:71:37:c5",
 			IP:          "10.129.64.10",
 			TailscaleIP: "100.64.0.13",
@@ -89,6 +90,12 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 	if resp.Devices[0].Since == nil || !resp.Devices[0].Since.Equal(t3) {
 		t.Fatalf("want aleksandr since=%v, got %v", t3, resp.Devices[0].Since)
 	}
+	if resp.Devices[0].Labels["ru"] != "Александр" {
+		t.Fatalf("want aleksandr labels.ru=Александр, got %+v", resp.Devices[0].Labels)
+	}
+	if len(resp.Devices[1].Labels) != 0 {
+		t.Fatalf("expected empty labels for chromebook, got %+v", resp.Devices[1].Labels)
+	}
 	if resp.Devices[1].TailscaleIP != "" || resp.Devices[1].LANIP != "" || resp.Devices[1].MAC != "aa:bb:cc:dd:ee:01" || resp.Devices[1].FirstOnlineToday != nil {
 		t.Fatalf("unexpected MAC-only device DTO: %+v", resp.Devices[1])
 	}
@@ -127,6 +134,9 @@ func TestStatusAndHistoryAPI(t *testing.T) {
 		`manifest.webmanifest`,
 		`favicon.svg`,
 		`viewport-fit=cover`,
+		`dw_lang`,
+		`Устройства`,
+		`Потяните для обновления`,
 	} {
 		if !strings.Contains(indexHTML, needle) {
 			t.Fatalf("index.html missing %q", needle)
